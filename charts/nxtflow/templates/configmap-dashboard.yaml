@@ -96,8 +96,9 @@
 {{- $rawDash = toPrettyJson $dashObj -}}
 {{- end -}}
 {{- else if eq $backend "clickhouse" -}}
-{{- $jobSql := .Values.collector.job | replace "\\" "\\\\" | replace "'" "\\'" -}}
-{{- $rawDash = replace "job = 'nxtflow'" (printf "job = '%s'" $jobSql) $rawDash -}}
+{{- $jobSql := .Values.collector.job | replace "\\" "\\\\" | replace "'" "''" -}}
+{{- $jobSqlJson := printf "job = '%s'" $jobSql | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "job = 'nxtflow'" $jobSqlJson $rawDash -}}
 {{- $chTableRef := printf "%s.%s" (include "nxtflow.clickhouseDatabase" .) (include "nxtflow.clickhouseTable" .) -}}
 {{- $rawDash = replace "nxtflow.flows" $chTableRef $rawDash -}}
 {{- if not (empty $chUid) -}}
@@ -105,13 +106,15 @@
 {{- end -}}
 {{- $exclQuoted := list -}}
 {{- range .Values.enricher.classification.excludedHosts -}}
-{{- $h := . | replace "\\" "\\\\" | replace "'" "\\'" -}}
+{{- $h := . | replace "\\" "\\\\" | replace "'" "''" -}}
 {{- $exclQuoted = append $exclQuoted (printf "'%s'" $h) -}}
 {{- end -}}
 {{- $exclQuoted = append $exclQuoted "''" -}}
 {{- $exclList := join ", " $exclQuoted -}}
-{{- $rawDash = replace "src_host NOT IN ('multicast', 'link-local', '')" (printf "src_host NOT IN (%s)" $exclList) $rawDash -}}
-{{- $rawDash = replace "dst_host NOT IN ('multicast', 'link-local', '')" (printf "dst_host NOT IN (%s)" $exclList) $rawDash -}}
+{{- $srcNotInJson := printf "src_host NOT IN (%s)" $exclList | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $dstNotInJson := printf "dst_host NOT IN (%s)" $exclList | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "src_host NOT IN ('multicast', 'link-local', '')" $srcNotInJson $rawDash -}}
+{{- $rawDash = replace "dst_host NOT IN ('multicast', 'link-local', '')" $dstNotInJson $rawDash -}}
 {{- if eq .Values.grafana.sankey.engine "netsage" -}}
 {{- $dashObj := fromJson $rawDash -}}
 {{- $newPanels := list -}}

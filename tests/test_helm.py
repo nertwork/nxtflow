@@ -197,7 +197,8 @@ def test_helm_template_standalone_integrated_collector_and_variants() -> None:
     assert ("Deployment", "nxt-prometheus-server") in sa_names
     assert ("Deployment", "nxt-nxtflow-collector") in sa_names
     assert ("Deployment", "nxt-nxtflow-mcp") in sa_names
-    assert ("ConfigMap", "nxt-nxtflow-grafana-datasources") in sa_names
+    assert ("Secret", "nxt-nxtflow-grafana-datasources") in sa_names
+    assert ("ConfigMap", "nxt-nxtflow-grafana-datasources") not in sa_names
     assert ("ConfigMap", "nxt-nxtflow-dashboard") in sa_names
 
     collector_dep = next(d for d in sa_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "nxt-nxtflow-collector")
@@ -286,10 +287,36 @@ def test_helm_negative_fail_guards() -> None:
             "--set", "externalClickHouse.url=https://ch.example.com:8443",
         ],
         ["--set", "storage.backend=clickhouse", "--set", "enricher.shipper.mode=alloy"],
+        ["--set", "tags.standalone=true", "--set", "storage.backend=victorialogs"],
+        ["--set", "tags.standalone=true", "--set", "storage.backend=clickhouse"],
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=victorialogs",
+            "--set", "bundled.loki.enabled=true",
+        ],
+        [
+            "--set", "tags.standalone=false",
+            "--set", "storage.backend=victorialogs",
+            "--set", "bundled.loki.enabled=true",
+            "--set", "externalVictoriaLogs.url=https://vl.example.com",
+        ],
     ]
     for args in bad_cases:
         res = subprocess.run([helm_bin, "template", "bad", str(CHART_DIR), *args], capture_output=True, text=True, check=False)
         assert res.returncode != 0, f"Expected failure for {args}, but succeeded"
+
+    # CRITICAL #2: Verify error message explains bundled.loki.enabled=false and examples set it
+    vl_guard = subprocess.run(
+        [helm_bin, "template", "bad", str(CHART_DIR), "--set", "tags.standalone=true", "--set", "storage.backend=victorialogs"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert vl_guard.returncode != 0
+    assert "bundled.loki.enabled=false" in vl_guard.stderr
+    for example_file in ("values-victorialogs.yaml", "values-clickhouse.yaml"):
+        example_vals = yaml.safe_load((EXAMPLES_DIR / example_file).read_text(encoding="utf-8"))
+        assert example_vals["bundled"]["loki"]["enabled"] is False
 
 
 def test_ci_workflow_yaml_and_required_check_names() -> None:
@@ -328,8 +355,8 @@ def test_helm_partial_standalone_datasources() -> None:
         "--set",
         "externalLoki.auth.bearerToken=tok-123",
     )
-    ds_cm = next(d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
-    ds_cfg = yaml.safe_load(ds_cm["data"]["nxtflow-datasources.yaml"])
+    ds_sec = next(d for d in docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
+    ds_cfg = yaml.safe_load(ds_sec["stringData"]["nxtflow-datasources.yaml"])
     datasources = {d["name"]: d for d in ds_cfg["datasources"]}
     assert "Prometheus" not in datasources
     loki_ds = datasources["Loki"]
@@ -359,8 +386,8 @@ def test_helm_partial_standalone_datasources() -> None:
         "--set",
         "grafana.externalPrometheusUrl=https://prom.example.com/",
     )
-    ds_cm2 = next(d for d in docs_prom if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
-    ds_cfg2 = yaml.safe_load(ds_cm2["data"]["nxtflow-datasources.yaml"])
+    ds_sec2 = next(d for d in docs_prom if d.get("kind") == "Secret" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
+    ds_cfg2 = yaml.safe_load(ds_sec2["stringData"]["nxtflow-datasources.yaml"])
     datasources2 = {d["name"]: d for d in ds_cfg2["datasources"]}
     assert datasources2["Prometheus"]["url"] == "https://prom.example.com"
     assert datasources2["Loki"]["basicAuth"] is True
@@ -469,8 +496,8 @@ def test_tier5_helm_subchart_names_ingress_ca_dashboard_ports_and_tags() -> None
         ("grafana", "http://grafana-loki:3100", "http://grafana-prometheus-server:80", "svc/grafana"),
     ):
         docs = _render_chart(rel, "--set", "tags.standalone=true")
-        ds_cm = next(d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"].endswith("-grafana-datasources"))
-        ds_cfg = yaml.safe_load(ds_cm["data"]["nxtflow-datasources.yaml"])
+        ds_sec = next(d for d in docs if d.get("kind") == "Secret" and d["metadata"]["name"].endswith("-grafana-datasources"))
+        ds_cfg = yaml.safe_load(ds_sec["stringData"]["nxtflow-datasources.yaml"])
         by_name = {d["name"]: d for d in ds_cfg["datasources"]}
         assert by_name["Loki"]["url"] == expected_loki
         assert by_name["Prometheus"]["url"] == expected_prom
@@ -604,7 +631,7 @@ def test_tier5_security_audit_patterns_and_sync_gh_pages_anchors(tmp_path: Path)
 
 def test_helm_grafana_datasource_sidecar_label_parameterized() -> None:
     default_docs = _render_chart("rel", "-f", str(EXAMPLES_DIR / "values-standalone.yaml"))
-    default_ds = next(d for d in default_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
+    default_ds = next(d for d in default_docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
     assert default_ds["metadata"]["labels"]["grafana_datasource"] == "1"
 
     custom_docs = _render_chart(
@@ -613,7 +640,7 @@ def test_helm_grafana_datasource_sidecar_label_parameterized() -> None:
         "--set", "grafana.sidecar.datasources.label=custom_ds_label",
         "--set", "grafana.sidecar.datasources.labelValue=custom_val",
     )
-    custom_ds = next(d for d in custom_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
+    custom_ds = next(d for d in custom_docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
     assert "grafana_datasource" not in custom_ds["metadata"]["labels"]
     assert custom_ds["metadata"]["labels"]["custom_ds_label"] == "custom_val"
 
@@ -674,8 +701,8 @@ def test_helm_victorialogs_standalone_and_external() -> None:
     assert "victoriametrics-logs-datasource" in graf_cm["data"]["plugins"]
     assert "volkovlabs-echarts-panel" in graf_cm["data"]["plugins"]
 
-    ds_cm = next(d for d in vl_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "vl-nxtflow-grafana-datasources")
-    ds_cfg = yaml.safe_load(ds_cm["data"]["nxtflow-datasources.yaml"])
+    ds_sec = next(d for d in vl_docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "vl-nxtflow-grafana-datasources")
+    ds_cfg = yaml.safe_load(ds_sec["stringData"]["nxtflow-datasources.yaml"])
     ds_by_name = {d["name"]: d for d in ds_cfg["datasources"]}
     assert ds_by_name["VictoriaLogs"]["type"] == "victoriametrics-logs-datasource"
     assert ds_by_name["VictoriaLogs"]["uid"] == "victorialogs"
@@ -772,8 +799,8 @@ def test_helm_clickhouse_standalone_and_external() -> None:
     assert "grafana-clickhouse-datasource" in graf_cm["data"]["plugins"]
     assert "volkovlabs-echarts-panel" in graf_cm["data"]["plugins"]
 
-    ds_cm = next(d for d in ch_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "ch-nxtflow-grafana-datasources")
-    ds_cfg = yaml.safe_load(ds_cm["data"]["nxtflow-datasources.yaml"])
+    ds_sec = next(d for d in ch_docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "ch-nxtflow-grafana-datasources")
+    ds_cfg = yaml.safe_load(ds_sec["stringData"]["nxtflow-datasources.yaml"])
     ds_by_name = {d["name"]: d for d in ds_cfg["datasources"]}
     ch_ds = ds_by_name["ClickHouse"]
     assert ch_ds["type"] == "grafana-clickhouse-datasource"
@@ -850,3 +877,149 @@ def test_helm_clickhouse_standalone_and_external() -> None:
     assert ext_sankey["type"] == "netsage-sankey-panel"
     assert "netflow_db.records" in ext_sankey["targets"][0]["rawSql"]
     assert "job = 'customch'" in ext_sankey["targets"][0]["rawSql"]
+
+
+def test_helm_review_hardening_regressions() -> None:
+    # HIGH #1: Plaintext passwords/tokens never appear in any ConfigMap; datasources live in a Secret
+    for extra in (
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=clickhouse",
+            "--set", "bundled.loki.enabled=false",
+            "--set", "clickhouse.password=ch-bundled-secret-pw",
+        ],
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=clickhouse",
+            "--set", "bundled.loki.enabled=false",
+            "--set", "bundled.clickhouse.enabled=false",
+            "--set", "externalClickHouse.url=https://ch.example.com:8443",
+            "--set", "externalClickHouse.auth.username=chuser",
+            "--set", "externalClickHouse.auth.password=ch-ext-secret-pw",
+        ],
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=victorialogs",
+            "--set", "bundled.loki.enabled=false",
+            "--set", "bundled.victorialogs.enabled=false",
+            "--set", "externalVictoriaLogs.url=https://vl.example.com",
+            "--set", "externalVictoriaLogs.auth.username=vluser",
+            "--set", "externalVictoriaLogs.auth.password=vl-ext-secret-pw",
+            "--set", "externalVictoriaLogs.auth.bearerToken=vl-ext-secret-tok",
+        ],
+    ):
+        docs = _render_chart("sec", *extra)
+        configmaps = [d for d in docs if d.get("kind") == "ConfigMap"]
+        for cm in configmaps:
+            cm_text = yaml.safe_dump(cm)
+            for secret_val in ("ch-bundled-secret-pw", "ch-ext-secret-pw", "vl-ext-secret-pw", "vl-ext-secret-tok"):
+                assert secret_val not in cm_text, f"Secret leaked into ConfigMap {cm['metadata']['name']}"
+        ds_sec = next(d for d in docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "sec-nxtflow-grafana-datasources")
+        assert ds_sec["metadata"]["labels"]["grafana_datasource"] == "1"
+        assert "nxtflow-datasources.yaml" in ds_sec["stringData"]
+
+    # HIGH #2: StatefulSet podSecurityContext & container securityContext for VictoriaLogs and ClickHouse
+    vl_docs = _render_chart("vlsec", "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml"))
+    vl_sts = next(d for d in vl_docs if d.get("kind") == "StatefulSet" and d["metadata"]["name"] == "vlsec-nxtflow-victorialogs")
+    vl_pod_sc = vl_sts["spec"]["template"]["spec"]["securityContext"]
+    vl_c_sc = vl_sts["spec"]["template"]["spec"]["containers"][0]["securityContext"]
+    assert vl_pod_sc["runAsNonRoot"] is True
+    assert vl_pod_sc["runAsUser"] == 65534
+    assert vl_pod_sc["fsGroup"] == 65534
+    assert vl_pod_sc["seccompProfile"]["type"] == "RuntimeDefault"
+    assert vl_c_sc["allowPrivilegeEscalation"] is False
+    assert vl_c_sc["capabilities"]["drop"] == ["ALL"]
+
+    ch_docs = _render_chart("chsec", "-f", str(EXAMPLES_DIR / "values-clickhouse.yaml"))
+    ch_sts = next(d for d in ch_docs if d.get("kind") == "StatefulSet" and d["metadata"]["name"] == "chsec-nxtflow-clickhouse")
+    ch_pod_sc = ch_sts["spec"]["template"]["spec"]["securityContext"]
+    ch_c_sc = ch_sts["spec"]["template"]["spec"]["containers"][0]["securityContext"]
+    assert ch_pod_sc["runAsNonRoot"] is True
+    assert ch_pod_sc["runAsUser"] == 101
+    assert ch_pod_sc["runAsGroup"] == 101
+    assert ch_pod_sc["fsGroup"] == 101
+    assert ch_pod_sc["seccompProfile"]["type"] == "RuntimeDefault"
+    assert ch_c_sc["allowPrivilegeEscalation"] is False
+    assert ch_c_sc["capabilities"]["drop"] == ["ALL"]
+
+    # Configurable overrides work for podSecurityContext / securityContext
+    custom_sc_docs = _render_chart(
+        "chcust",
+        "-f", str(EXAMPLES_DIR / "values-clickhouse.yaml"),
+        "--set", "clickhouse.podSecurityContext.fsGroup=2000",
+        "--set", "clickhouse.securityContext.readOnlyRootFilesystem=false",
+    )
+    ch_cust_sts = next(d for d in custom_sc_docs if d.get("kind") == "StatefulSet" and d["metadata"]["name"] == "chcust-nxtflow-clickhouse")
+    assert ch_cust_sts["spec"]["template"]["spec"]["securityContext"]["fsGroup"] == 2000
+    assert ch_cust_sts["spec"]["template"]["spec"]["containers"][0]["securityContext"]["readOnlyRootFilesystem"] is False
+
+    # HIGH #3: ClickHouse dashboard escaping with quotes/apostrophes/backslashes in collector.job & excludedHosts
+    for engine in ("echarts", "netsage"):
+        ch_esc_docs = _render_chart(
+            "chesc",
+            "-f", str(EXAMPLES_DIR / "values-clickhouse.yaml"),
+            "--set", f"grafana.sankey.engine={engine}",
+            "--set", r'collector.job=foo"bar',
+            "--set", r"""enricher.classification.excludedHosts={a'b,c"d,e\\f}""",
+        )
+        ch_dash_cm = next(d for d in ch_esc_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "chesc-nxtflow-dashboard")
+        raw_json = ch_dash_cm["data"]["nxtflow-overview-clickhouse.json"]
+        assert r"\'" not in raw_json
+        parsed = json.loads(raw_json)
+        site_var = next(v for v in parsed["templating"]["list"] if v["name"] == "site")
+        assert """job = 'foo"bar'""" in site_var["query"]["rawSql"]
+        top_src_panel = next(p for p in parsed["panels"] if p["id"] == 9)
+        top_src_sql = top_src_panel["targets"][0]["rawSql"]
+        assert """'a''b'""" in top_src_sql
+        assert """'c"d'""" in top_src_sql
+        assert r"'e\\f'" in top_src_sql
+
+    # HIGH #4: deployment-collector mirrors deployment-mcp existingSecret + inline username fallback
+    vl_ex_docs = _render_chart(
+        "vlex",
+        "--set", "tags.standalone=false",
+        "--set", "storage.backend=victorialogs",
+        "--set", "externalVictoriaLogs.url=https://vl.example.com",
+        "--set", "externalVictoriaLogs.auth.existingSecret=my-vl-secret",
+        "--set", "externalVictoriaLogs.auth.username=inline-vl-user",
+    )
+    vl_col = next(d for d in vl_ex_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "vlex-nxtflow-collector")
+    vl_enr = next(c for c in vl_col["spec"]["template"]["spec"]["containers"] if c["name"] == "enricher")
+    vl_env = {e["name"]: e for e in vl_enr["env"]}
+    assert vl_env["NXTFLOW_VICTORIALOGS_USERNAME"] == {"name": "NXTFLOW_VICTORIALOGS_USERNAME", "value": "inline-vl-user"}
+    assert vl_env["NXTFLOW_VICTORIALOGS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "my-vl-secret"
+    assert vl_env["NXTFLOW_VICTORIALOGS_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "my-vl-secret"
+
+    ch_ex_docs = _render_chart(
+        "chex",
+        "--set", "tags.standalone=false",
+        "--set", "storage.backend=clickhouse",
+        "--set", "externalClickHouse.url=https://ch.example.com:8443",
+        "--set", "externalClickHouse.auth.existingSecret=my-ch-secret",
+        "--set", "externalClickHouse.auth.username=inline-ch-user",
+    )
+    ch_col = next(d for d in ch_ex_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "chex-nxtflow-collector")
+    ch_enr = next(c for c in ch_col["spec"]["template"]["spec"]["containers"] if c["name"] == "enricher")
+    ch_env = {e["name"]: e for e in ch_enr["env"]}
+    assert ch_env["NXTFLOW_CLICKHOUSE_USERNAME"] == {"name": "NXTFLOW_CLICKHOUSE_USERNAME", "value": "inline-ch-user"}
+    assert ch_env["NXTFLOW_CLICKHOUSE_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "my-ch-secret"
+
+    # MEDIUM #4: Bracketed IPv6 URLs parse cleanly into host + port
+    for ch_url, exp_host, exp_port, exp_secure in (
+        ("https://[::1]:8443", "::1", 8443, True),
+        ("http://[2001:db8::1]", "2001:db8::1", 8123, False),
+    ):
+        ipv6_docs = _render_chart(
+            "chv6",
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=clickhouse",
+            "--set", "bundled.loki.enabled=false",
+            "--set", "bundled.clickhouse.enabled=false",
+            "--set", f"externalClickHouse.url={ch_url}",
+        )
+        ds_sec = next(d for d in ipv6_docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "chv6-nxtflow-grafana-datasources")
+        ds_cfg = yaml.safe_load(ds_sec["stringData"]["nxtflow-datasources.yaml"])
+        ch_ds = next(d for d in ds_cfg["datasources"] if d["name"] == "ClickHouse")
+        assert ch_ds["jsonData"]["host"] == exp_host
+        assert ch_ds["jsonData"]["port"] == exp_port
+        assert ch_ds["jsonData"]["secure"] is exp_secure

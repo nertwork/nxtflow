@@ -26,6 +26,7 @@ class _MockClickHouseServer:
         self.headers_seen: list[dict[str, str]] = []
         self.inserted_rows: list[dict[str, Any]] = []
         self.error_mode: str = ""
+        self.select_site_error: str = ""
         self.ingest_mode: str = "ok"
         self.ingest_attempts: int = 0
         self.empty_rows: bool = False
@@ -96,8 +97,17 @@ class _MockClickHouseServer:
                     return
 
                 parent.sql_queries.append(body_text)
+                if "SELECT DISTINCT site" in body_text and parent.select_site_error:
+                    resp_body = json.dumps({"exception": parent.select_site_error}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(resp_body)))
+                    self.end_headers()
+                    self.wfile.write(resp_body)
+                    return
                 if parent.empty_rows:
                     data: list[dict[str, Any]] = []
+                elif "SELECT 1 FORMAT JSON" == body_text:
+                    data = [{"1": 1}]
                 elif "SELECT DISTINCT site" in body_text:
                     data = [{"site": "edge-a"}, {"site": "edge-b"}]
                 elif "SELECT site, dir, sum(bytes)" in body_text:
@@ -269,7 +279,8 @@ def test_clickhouse_all_10_query_methods_parameterization_and_errors(tmp_path: P
 
         summary = client.get_summary_data("15m", site_val="edge-a")
         assert summary["download"]["bytes"] == 1024.0
-        assert summary["download"]["p95_bps"] == 2000.0
+        assert summary["download"]["p95_bps"] == 0.0
+        assert summary["download"]["max_bps"] == 2000.0
         assert summary["by_site"]["edge-a"]["bytes"] == 3072.0
 
         top_src = client.get_top_data("src_host", n=5)
@@ -460,3 +471,91 @@ shipper:
             assert len(srv2.inserted_rows) == 1
         finally:
             p2.stop()
+
+
+def test_clickhouse_hardening_regressions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # HIGH #5: NXTFLOW_CLICKHOUSE_TLS_VERIFY parsed from env & exposed in redacted_dict()
+    monkeypatch.setenv("NXTFLOW_CLICKHOUSE_TLS_VERIFY", "false")
+    cfg_env = load_config()
+    assert cfg_env.clickhouse_tls_verify is False
+    assert cfg_env.redacted_dict()["clickhouse_tls_verify"] is False
+    monkeypatch.setenv("NXTFLOW_CLICKHOUSE_TLS_VERIFY", "")
+    assert load_config().clickhouse_tls_verify is None
+
+    # MEDIUM #5: strip embedded userinfo in URL display & reject CR/LF/NUL in headers
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        NxtflowConfig(clickhouse_user="admin\r\nEvil: 1")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        load_config(clickhouse_password="val\x00bad")
+
+    masked_cfg = NxtflowConfig(
+        backend="clickhouse",
+        clickhouse_url="http://alice:redactme@127.0.0.1:1",
+    )
+    assert masked_cfg.redacted_dict()["clickhouse_url"] == "http://127.0.0.1:1"
+    with pytest.raises(ClickHouseError) as err_exc:
+        ClickHouseClient(masked_cfg).check_readiness()
+    assert "redactme" not in str(err_exc.value)
+    assert "http://127.0.0.1:1" in str(err_exc.value)
+
+    with _MockClickHouseServer() as srv:
+        from unittest.mock import patch
+
+        parsed = urllib.parse.urlparse(srv.url)
+        authed_url = f"http://alice:redactme@{parsed.netloc}"
+        st_client = ClickHouseClient(NxtflowConfig(backend="clickhouse", clickhouse_url=authed_url))
+        with patch.object(st_client, "query_sql", return_value=[]):
+            assert st_client.get_status_data()["url"] == srv.url
+
+        # MEDIUM #2: top-ports filters 0 < dst_port < 10000
+        client = ClickHouseClient(NxtflowConfig(backend="clickhouse", clickhouse_url=srv.url))
+        client.get_top_ports_data(n=5)
+        assert "dst_port > 0 AND dst_port < 10000" in srv.sql_queries[-1]
+
+        # LOW #1: SELECT 1 connectivity check + 30 DAY window + graceful UNKNOWN_TABLE / UNKNOWN_DATABASE
+        srv.sql_queries.clear()
+        srv.select_site_error = "Code: 60. DB::Exception: Table nxtflow.flows does not exist. (UNKNOWN_TABLE)"
+        assert client.check_readiness() == []
+        assert srv.sql_queries[0] == "SELECT 1 FORMAT JSON"
+        assert "INTERVAL 30 DAY" in srv.sql_queries[1]
+        assert "database" not in srv.query_params[-2]
+
+        srv.select_site_error = "Code: 81. DB::Exception: Database nxtflow does not exist. (UNKNOWN_DATABASE)"
+        assert client.check_readiness() == []
+        srv.select_site_error = ""
+
+        # MEDIUM #3: sparse traffic bucket padding prevents inflated p95_bps
+        summary_5m = client.get_summary_data("5m")
+        assert summary_5m["download"]["p95_bps"] == 1000.0
+        assert summary_5m["download"]["max_bps"] == 2000.0
+        assert summary_5m["total"]["p95_bps"] == 3000.0
+
+        # MEDIUM #1: UInt64 bytes and packets clamped to (1 << 64) - 1
+        cfg_enr = EnricherConfig(
+            http_enabled=False,
+            rdns_enabled=False,
+            shipper_backend="clickhouse",
+            clickhouse_url=srv.url,
+            clickhouse_auto_create_table=False,
+        )
+        pipeline = EnricherPipeline(cfg_enr)
+        try:
+            pipeline.shipper.enqueue(
+                1700000000_000000000,
+                {
+                    "src_addr": "10.0.0.1",
+                    "dst_addr": "1.1.1.1",
+                    "bytes": 1 << 70,
+                    "packets": (1 << 64) + 42,
+                    "src_port": 100,
+                    "dst_port": 443,
+                },
+            )
+            pipeline.flush()
+            u64_max = (1 << 64) - 1
+            assert srv.inserted_rows[-1]["bytes"] == u64_max
+            assert srv.inserted_rows[-1]["packets"] == u64_max
+        finally:
+            pipeline.stop()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -180,6 +181,37 @@ def sanitize_logsql_regex(value: str) -> str:
     return escape_logsql_string(re.escape(cleaned))
 
 
+def sanitize_url_for_display(url: str | None) -> str:
+    """Strip embedded userinfo (user:pass@) from a URL before display or logging."""
+    if url is None:
+        return ""
+    raw = str(url).strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        parts = urllib.parse.urlsplit(raw)
+        if "@" in parts.netloc:
+            clean_netloc = parts.netloc.rsplit("@", 1)[1]
+            return urllib.parse.urlunsplit(
+                (parts.scheme, clean_netloc, parts.path, parts.query, parts.fragment)
+            )
+        return raw
+    authority, sep, rest = raw.partition("/")
+    if "@" in authority:
+        return f"{authority.rsplit('@', 1)[1]}{sep}{rest}"
+    return raw
+
+
+def validate_header_value(value: Any, label: str = "header value") -> str:
+    """Reject CR, LF, and NUL characters in HTTP header-bound config values."""
+    if value is None:
+        return ""
+    s = str(value)
+    if "\r" in s or "\n" in s or "\x00" in s:
+        raise ValueError(f"Invalid {label}: CR, LF, and NUL characters are not allowed")
+    return s
+
+
 @dataclass
 class NxtflowConfig:
     """Resolved runtime configuration for nxtflow CLI and MCP server."""
@@ -215,34 +247,53 @@ class NxtflowConfig:
     timeout_seconds: float = 15.0
     config_file: str = ""
 
+    def validate_headers(self) -> None:
+        """Validate all HTTP header-bound config fields against CR/LF/NUL injection."""
+        self.loki_token = validate_header_value(self.loki_token, "loki_token")
+        self.loki_user = validate_header_value(self.loki_user, "loki_user")
+        self.loki_password = validate_header_value(self.loki_password, "loki_password")
+        self.loki_tenant_id = validate_header_value(self.loki_tenant_id, "loki_tenant_id")
+        self.victorialogs_user = validate_header_value(self.victorialogs_user, "victorialogs_user")
+        self.victorialogs_password = validate_header_value(self.victorialogs_password, "victorialogs_password")
+        self.victorialogs_token = validate_header_value(self.victorialogs_token, "victorialogs_token")
+        self.victorialogs_account_id = validate_header_value(self.victorialogs_account_id, "victorialogs_account_id")
+        self.victorialogs_project_id = validate_header_value(self.victorialogs_project_id, "victorialogs_project_id")
+        self.clickhouse_user = validate_header_value(self.clickhouse_user, "clickhouse_user")
+        self.clickhouse_password = validate_header_value(self.clickhouse_password, "clickhouse_password")
+
+    def __post_init__(self) -> None:
+        self.validate_headers()
+
     def redacted_dict(self) -> dict[str, Any]:
         """Return config dictionary with secrets redacted for safe display."""
         return {
             "backend": self.backend,
-            "loki_url": self.loki_url,
+            "loki_url": sanitize_url_for_display(self.loki_url),
             "job": self.job,
             "tls_verify": self.tls_verify,
             "loki_token": "***" if self.loki_token else "",
             "loki_user": self.loki_user,
             "loki_password": "***" if self.loki_password else "",
             "loki_tenant_id": self.loki_tenant_id,
-            "victorialogs_url": self.victorialogs_url,
+            "victorialogs_url": sanitize_url_for_display(self.victorialogs_url),
             "victorialogs_user": self.victorialogs_user,
             "victorialogs_password": "***" if self.victorialogs_password else "",
             "victorialogs_token": "***" if self.victorialogs_token else "",
             "victorialogs_account_id": self.victorialogs_account_id,
             "victorialogs_project_id": self.victorialogs_project_id,
-            "clickhouse_url": self.clickhouse_url,
+            "victorialogs_tls_verify": self.victorialogs_tls_verify,
+            "clickhouse_url": sanitize_url_for_display(self.clickhouse_url),
             "clickhouse_database": self.clickhouse_database,
             "clickhouse_table": self.clickhouse_table,
             "clickhouse_user": self.clickhouse_user,
             "clickhouse_password": "***" if self.clickhouse_password else "",
             "clickhouse_ttl_days": self.clickhouse_ttl_days,
+            "clickhouse_tls_verify": self.clickhouse_tls_verify,
             "excluded_hosts": list(self.excluded_hosts),
             "kube_context": self.kube_context,
             "kube_namespace": self.kube_namespace,
             "kube_target": self.kube_target,
-            "cluster_loki_url": self.cluster_loki_url,
+            "cluster_loki_url": sanitize_url_for_display(self.cluster_loki_url),
             "use_kubectl": self.use_kubectl,
             "timeout_seconds": self.timeout_seconds,
             "config_file": self.config_file,
@@ -412,6 +463,8 @@ def load_config(
         cfg.victorialogs_account_id = os.environ["NXTFLOW_VICTORIALOGS_ACCOUNT_ID"].strip()
     if "NXTFLOW_VICTORIALOGS_PROJECT_ID" in os.environ:
         cfg.victorialogs_project_id = os.environ["NXTFLOW_VICTORIALOGS_PROJECT_ID"].strip()
+    if os.environ.get("NXTFLOW_VICTORIALOGS_TLS_VERIFY", "").strip():
+        cfg.victorialogs_tls_verify = parse_tls_verify(os.environ["NXTFLOW_VICTORIALOGS_TLS_VERIFY"])
 
     if "NXTFLOW_CLICKHOUSE_URL" in os.environ and os.environ["NXTFLOW_CLICKHOUSE_URL"].strip():
         cfg.clickhouse_url = os.environ["NXTFLOW_CLICKHOUSE_URL"].strip().rstrip("/")
@@ -431,6 +484,8 @@ def load_config(
         cfg.clickhouse_password = os.environ["NXTFLOW_CLICKHOUSE_PASSWORD"]
     if "NXTFLOW_CLICKHOUSE_TTL_DAYS" in os.environ:
         cfg.clickhouse_ttl_days = parse_ttl_days(os.environ["NXTFLOW_CLICKHOUSE_TTL_DAYS"])
+    if os.environ.get("NXTFLOW_CLICKHOUSE_TLS_VERIFY", "").strip():
+        cfg.clickhouse_tls_verify = parse_tls_verify(os.environ["NXTFLOW_CLICKHOUSE_TLS_VERIFY"])
 
     if "NXTFLOW_EXCLUDED_HOSTS" in os.environ:
         cfg.excluded_hosts = parse_excluded_hosts(os.environ["NXTFLOW_EXCLUDED_HOSTS"])
@@ -466,4 +521,5 @@ def load_config(
     cfg.clickhouse_database = validate_sql_identifier(cfg.clickhouse_database, "clickhouse_database")
     cfg.clickhouse_table = validate_sql_identifier(cfg.clickhouse_table, "clickhouse_table")
     cfg.clickhouse_ttl_days = parse_ttl_days(cfg.clickhouse_ttl_days)
+    cfg.validate_headers()
     return cfg

@@ -47,7 +47,7 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
   -f examples/values-standalone.yaml
 ```
 
-Bundled subcharts (`grafana-community/loki`, `prometheus-community/prometheus`, `grafana-community/grafana`) are automatically wired via `configmap-grafana-datasources.yaml` using your release name (`http://<release>-loki:3100` and `http://<release>-prometheus-server:80`).
+Bundled subcharts (`grafana-community/loki`, `prometheus-community/prometheus`, `grafana-community/grafana`) are automatically wired via `secret-grafana-datasources.yaml` using your release name (`http://<release>-loki:3100` and `http://<release>-prometheus-server:80`).
 
 ## 2. Integrated Mode
 

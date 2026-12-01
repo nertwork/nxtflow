@@ -159,7 +159,10 @@ spec:
               value: {{ .Values.externalVictoriaLogs.projectId | quote }}
             {{- end }}
             {{- if or (include "nxtflow.hasInlineVictoriaLogsAuth" .) ((.Values.externalVictoriaLogs).auth).existingSecret }}
-            {{- if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
+            {{- if and ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
+            - name: NXTFLOW_VICTORIALOGS_USERNAME
+              value: {{ .Values.externalVictoriaLogs.auth.username | quote }}
+            {{- else if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
             - name: NXTFLOW_VICTORIALOGS_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -195,12 +198,17 @@ spec:
               value: {{ include "nxtflow.clickhouseTtlDays" . | quote }}
             {{- $chBundled := include "nxtflow.clickhouseBundled" . }}
             {{- if or (include "nxtflow.hasInlineClickHouseAuth" .) (and (not $chBundled) ((.Values.externalClickHouse).auth).existingSecret) }}
+            {{- if and (not $chBundled) ((.Values.externalClickHouse).auth).existingSecret ((.Values.externalClickHouse).auth).username }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              value: {{ .Values.externalClickHouse.auth.username | quote }}
+            {{- else }}
             - name: NXTFLOW_CLICKHOUSE_USERNAME
               valueFrom:
                 secretKeyRef:
                   name: {{ include "nxtflow.clickhouseAuthSecretName" . }}
                   key: username
                   optional: true
+            {{- end }}
             - name: NXTFLOW_CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:

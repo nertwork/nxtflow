@@ -73,6 +73,17 @@ JOB="${NXTFLOW_JOB:-nxtflow}"
 GRAFANA_USER="${NXTFLOW_GRAFANA_ADMIN_USER:-admin}"
 GRAFANA_PASS="${NXTFLOW_GRAFANA_ADMIN_PASSWORD:-nxtflow}"
 
+if [ "$BACKEND" = "clickhouse" ]; then
+  if [[ ! "$CH_DB" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [[ ! "$CH_TABLE" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "[FAIL] Invalid ClickHouse identifier: CH_DB='${CH_DB}', CH_TABLE='${CH_TABLE}' (must match ^[A-Za-z_][A-Za-z0-9_]*$)" >&2
+    exit 2
+  fi
+fi
+
+escape_logsql_dq() {
+  printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
 wait_http() {
   local name="$1"
   local url="$2"
@@ -124,11 +135,13 @@ echo "3. Sending synthetic NetFlow v9 burst to 127.0.0.1:${NETFLOW_PORT}..."
 python3 scripts/demo-flows.py --host 127.0.0.1 --port "${NETFLOW_PORT}" --protocol netflow9 --batch-size 15 --once
 
 echo "4. Waiting for enriched flows in ${BACKEND} (job=\"${JOB}\", site=\"${SITE}\")..."
+JOB_ESCAPED="$(escape_logsql_dq "$JOB")"
+SITE_ESCAPED="$(escape_logsql_dq "$SITE")"
 FOUND=false
 for ((i=1; i<=15; i++)); do
   if [ "$BACKEND" = "victorialogs" ]; then
     RESP="$(curl -fsS --max-time 5 -G "http://127.0.0.1:${VICTORIALOGS_PORT}/select/logsql/stats_query" \
-      --data-urlencode "query=job:=\"${JOB}\" site:=\"${SITE}\" | stats count() as flows" 2>/dev/null || true)"
+      --data-urlencode "query=job:=\"${JOB_ESCAPED}\" site:=\"${SITE_ESCAPED}\" | stats count() as flows" 2>/dev/null || true)"
     if python3 -c '
 import json, sys
 data = json.loads(sys.argv[1])
@@ -161,7 +174,7 @@ sys.exit(0 if total > 0 else 1)
     fi
   else
     RESP="$(curl -fsS --max-time 5 -G "http://127.0.0.1:${LOKI_PORT}/loki/api/v1/query" \
-      --data-urlencode "query=count_over_time({job=\"${JOB}\", site=\"${SITE}\"}[5m])" 2>/dev/null || true)"
+      --data-urlencode "query=count_over_time({job=\"${JOB_ESCAPED}\", site=\"${SITE_ESCAPED}\"}[5m])" 2>/dev/null || true)"
     if python3 -c '
 import json, sys
 data = json.loads(sys.argv[1])

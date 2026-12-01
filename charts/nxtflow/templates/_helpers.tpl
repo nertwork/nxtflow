@@ -408,6 +408,15 @@ Fail-fast configuration validation guards.
 */}}
 {{- define "nxtflow.validateConfig" -}}
 {{- $backend := include "nxtflow.storageBackend" . -}}
+{{- if ne $backend "loki" -}}
+{{- $b := .Values.bundled | default dict -}}
+{{- $lokiCfg := $b.loki | default dict -}}
+{{- $lokiExplicitFalse := and (hasKey $lokiCfg "enabled") (not (kindIs "invalid" $lokiCfg.enabled)) (not $lokiCfg.enabled) -}}
+{{- $lokiExplicitTrue := and (hasKey $lokiCfg "enabled") (not (kindIs "invalid" $lokiCfg.enabled)) $lokiCfg.enabled -}}
+{{- if or (and .Values.tags.standalone (not $lokiExplicitFalse)) $lokiExplicitTrue -}}
+{{- fail (printf "Invalid configuration: storage.backend=%s with tags.standalone=%v would deploy the bundled Loki subchart unless bundled.loki.enabled=false is explicitly set. Set bundled.loki.enabled=false so Loki is not accidentally deployed alongside %s." $backend .Values.tags.standalone $backend) -}}
+{{- end -}}
+{{- end -}}
 {{- if eq $backend "loki" -}}
 {{- $lokiBundled := include "nxtflow.lokiBundled" . -}}
 {{- if and $lokiBundled (not (empty .Values.externalLoki.url)) -}}

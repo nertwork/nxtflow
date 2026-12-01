@@ -12,11 +12,20 @@ SRC_DS_DIR="/etc/grafana/datasources-src"
 DST_PROV_DIR="/var/lib/grafana/provisioning"
 
 escape_sed_repl() {
-  printf '%s' "$1" | sed 's/[\\/&|]/\\&/g'
+  printf '%s' "$1" | tr -d '\r\n' | sed 's/[\\/&|]/\\&/g'
 }
 
 escape_yaml_dq() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed 's/[\\/&|]/\\&/g'
+  printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g' | sed 's/[\\/&|]/\\&/g'
+}
+
+validate_ident() {
+  case "$2" in
+    ""|[!A-Za-z_]*|*[!A-Za-z0-9_]*)
+      echo "Invalid $1 '$2': must match ^[A-Za-z_][A-Za-z0-9_]*$" >&2
+      exit 1
+      ;;
+  esac
 }
 
 mkdir -p "${DST_DASH_DIR}" "${DST_PROV_DIR}/datasources" "${DST_PROV_DIR}/dashboards"
@@ -86,9 +95,21 @@ case "${BACKEND}" in
     esac
     CH_HOSTPORT="${CH_REST%%/*}"
     case "${CH_HOSTPORT}" in
+      \[*\]:*)
+        CH_HOST="${CH_HOSTPORT#\[}"
+        CH_HOST="${CH_HOST%%\]:*}"
+        CH_PORT="${CH_HOSTPORT##*\]:}"
+        [ -n "${CH_PORT}" ] || CH_PORT="${CH_DEFAULT_PORT}"
+        ;;
+      \[*\])
+        CH_HOST="${CH_HOSTPORT#\[}"
+        CH_HOST="${CH_HOST%\]}"
+        CH_PORT="${CH_DEFAULT_PORT}"
+        ;;
       *:*)
         CH_HOST="${CH_HOSTPORT%:*}"
         CH_PORT="${CH_HOSTPORT##*:}"
+        [ -n "${CH_PORT}" ] || CH_PORT="${CH_DEFAULT_PORT}"
         ;;
       *)
         CH_HOST="${CH_HOSTPORT}"
@@ -96,6 +117,7 @@ case "${BACKEND}" in
         ;;
     esac
     CH_DB="${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}"
+    validate_ident "NXTFLOW_CLICKHOUSE_DATABASE" "${CH_DB}"
     CH_USER="${NXTFLOW_CLICKHOUSE_USER:-default}"
     CH_PASS="${NXTFLOW_CLICKHOUSE_PASSWORD:-nxtflow}"
     if [ -f "${SRC_DS}" ]; then
@@ -117,10 +139,14 @@ case "${BACKEND}" in
 esac
 
 if [ -f "${SRC_DASH}" ]; then
-  ESCAPED_JOB="$(printf '%s' "${JOB_NAME}" | sed 's/[\/&"]/\\&/g')"
-  ESCAPED_JOB_SQ="$(printf '%s' "${JOB_NAME}" | sed "s/[\/&']/\\\\&/g")"
-  CH_DB_REF="$(escape_sed_repl "${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}")"
-  CH_TBL_REF="$(escape_sed_repl "${NXTFLOW_CLICKHOUSE_TABLE:-flows}")"
+  ESCAPED_JOB="$(printf '%s' "${JOB_NAME}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g' | sed 's/\\/\\\\/g; s/"/\\"/g' | sed 's/[\\/&|]/\\&/g')"
+  ESCAPED_JOB_SQ="$(printf '%s' "${JOB_NAME}" | tr -d '\r\n' | sed "s/\\\\/\\\\\\\\/g; s/'/''/g" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed 's/[\\/&|]/\\&/g')"
+  CH_DB_VAL="${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}"
+  CH_TBL_VAL="${NXTFLOW_CLICKHOUSE_TABLE:-flows}"
+  validate_ident "NXTFLOW_CLICKHOUSE_DATABASE" "${CH_DB_VAL}"
+  validate_ident "NXTFLOW_CLICKHOUSE_TABLE" "${CH_TBL_VAL}"
+  CH_DB_REF="$(escape_sed_repl "${CH_DB_VAL}")"
+  CH_TBL_REF="$(escape_sed_repl "${CH_TBL_VAL}")"
   sed \
     -e 's/\${DS_LOKI}/loki/g' \
     -e 's/\${DS_VICTORIALOGS}/victorialogs/g' \

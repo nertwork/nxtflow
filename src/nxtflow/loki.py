@@ -32,7 +32,9 @@ from nxtflow.config import (
     load_config,
     parse_range_seconds,
     sanitize_logql_regex,
+    sanitize_url_for_display,
     validate_dir,
+    validate_header_value,
     validate_range,
 )
 
@@ -61,12 +63,15 @@ class LokiClient:
     def _build_headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
         if self.config.loki_token:
-            headers["Authorization"] = f"Bearer {self.config.loki_token}"
+            tok = validate_header_value(self.config.loki_token, "loki_token")
+            headers["Authorization"] = f"Bearer {tok}"
         elif self.config.loki_user or self.config.loki_password:
-            creds = f"{self.config.loki_user}:{self.config.loki_password}".encode()
+            usr = validate_header_value(self.config.loki_user, "loki_user")
+            pwd = validate_header_value(self.config.loki_password, "loki_password")
+            creds = f"{usr}:{pwd}".encode()
             headers["Authorization"] = f"Basic {base64.b64encode(creds).decode('ascii')}"
         if self.config.loki_tenant_id:
-            headers["X-Scope-OrgID"] = self.config.loki_tenant_id
+            headers["X-Scope-OrgID"] = validate_header_value(self.config.loki_tenant_id, "loki_tenant_id")
         return headers
 
     def request(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -105,7 +110,8 @@ class LokiClient:
                 ValueError,
             ) as exc:
                 if not self.config.kube_context:
-                    raise LokiError(f"Loki request failed ({self.config.loki_url}): {exc}") from exc
+                    safe_url = sanitize_url_for_display(self.config.loki_url)
+                    raise LokiError(f"Loki request failed ({safe_url}): {exc}") from exc
 
         cluster_url = f"{self.config.cluster_loki_url}{suffix}"
         req_payload = json.dumps({"url": cluster_url, "headers": headers})
@@ -269,7 +275,7 @@ class LokiClient:
             site_totals[s] = site_totals.get(s, 0.0) + val
             streams[f"{s}/{d}"] = val
         return {
-            "loki_url": self.config.loki_url,
+            "loki_url": sanitize_url_for_display(self.config.loki_url),
             "job": self.config.job,
             "sites_registered": sites,
             "active_streams": len(streams),

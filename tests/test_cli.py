@@ -827,3 +827,34 @@ def test_cli_backend_flag_victorialogs_and_clickhouse(
     monkeypatch.setenv("NXTFLOW_BACKEND", "badbackend")
     assert main(["status", "--json"]) == 2
     assert "Invalid backend" in capsys.readouterr().err
+
+
+def test_url_sanitization_and_header_injection_guards() -> None:
+    from nxtflow.config import NxtflowConfig, sanitize_url_for_display
+
+    assert sanitize_url_for_display("https://alice:redactme@ch.example.com:8443/db?a=1") == (
+        "https://ch.example.com:8443/db?a=1"
+    )
+    assert sanitize_url_for_display("https://alice:p@ss@[::1]:8443/") == "https://[::1]:8443/"
+    assert sanitize_url_for_display("http://localhost:3100") == "http://localhost:3100"
+    assert sanitize_url_for_display("") == ""
+    assert sanitize_url_for_display(None) == ""
+
+    cfg = NxtflowConfig(
+        loki_url="https://alice:redactme@loki.example.com:3100",
+        cluster_loki_url="http://bob:redact2@cluster.local:3100",
+    )
+    redacted = cfg.redacted_dict()
+    assert redacted["loki_url"] == "https://loki.example.com:3100"
+    assert redacted["cluster_loki_url"] == "http://cluster.local:3100"
+
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        NxtflowConfig(loki_token="tok\nX-Evil: 1")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        NxtflowConfig(loki_tenant_id="tenant\x00id")
+
+    err_client = LokiClient(NxtflowConfig(loki_url="http://alice:redactme@127.0.0.1:1"))
+    with pytest.raises(LokiError) as exc_info:
+        err_client.check_readiness()
+    assert "redactme" not in str(exc_info.value)
+    assert "http://127.0.0.1:1" in str(exc_info.value)

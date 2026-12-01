@@ -34,7 +34,13 @@ from typing import Any, NoReturn, TextIO
 import yaml
 from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 
-from nxtflow.config import parse_tls_verify, parse_ttl_days, validate_backend, validate_sql_identifier
+from nxtflow.config import (
+    parse_tls_verify,
+    parse_ttl_days,
+    validate_backend,
+    validate_header_value,
+    validate_sql_identifier,
+)
 from nxtflow.enricher.default_cidrs import (
     PROTO_MAP,
     PUBLIC_WELL_KNOWN_IPS,
@@ -433,6 +439,24 @@ class EnricherConfig:
         self.rdns_max_entries = max(1, int(self.rdns_max_entries))
         if self.max_decompressed_bytes is not None:
             self.max_decompressed_bytes = max(0, int(self.max_decompressed_bytes))
+        self.netbox_token = validate_header_value(self.netbox_token, "netbox_token")
+        self.loki_tenant_id = validate_header_value(self.loki_tenant_id, "loki_tenant_id")
+        self.loki_username = validate_header_value(self.loki_username, "loki_username")
+        self.loki_password = validate_header_value(self.loki_password, "loki_password")
+        self.loki_bearer_token = validate_header_value(self.loki_bearer_token, "loki_bearer_token")
+        self.victorialogs_username = validate_header_value(self.victorialogs_username, "victorialogs_username")
+        self.victorialogs_password = validate_header_value(self.victorialogs_password, "victorialogs_password")
+        self.victorialogs_bearer_token = validate_header_value(
+            self.victorialogs_bearer_token, "victorialogs_bearer_token"
+        )
+        self.victorialogs_account_id = validate_header_value(
+            self.victorialogs_account_id, "victorialogs_account_id"
+        )
+        self.victorialogs_project_id = validate_header_value(
+            self.victorialogs_project_id, "victorialogs_project_id"
+        )
+        self.clickhouse_username = validate_header_value(self.clickhouse_username, "clickhouse_username")
+        self.clickhouse_password = validate_header_value(self.clickhouse_password, "clickhouse_password")
 
     def __post_init__(self) -> None:
         self.clamp_bounds()
@@ -1016,14 +1040,22 @@ class NetBoxSync:
         return True
 
 
+_MAX_TS_NS = (int(datetime(2299, 12, 31, 23, 59, 59, tzinfo=UTC).timestamp()) * 1000 + 999) * 1_000_000
+_UINT64_MAX = (1 << 64) - 1
+
+
+def _clamp_ts_ns(ts_ns: int) -> int:
+    return max(0, min(_MAX_TS_NS, int(ts_ns)))
+
+
 def _format_rfc3339_ns(ts_ns: int) -> str:
-    sec, nsec = divmod(int(ts_ns), 1_000_000_000)
+    sec, nsec = divmod(_clamp_ts_ns(ts_ns), 1_000_000_000)
     dt = datetime.fromtimestamp(sec, tz=UTC)
     return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{nsec:09d}Z"
 
 
 def _format_ch_dt64_ms(ts_ns: int) -> str:
-    ms = int(ts_ns) // 1_000_000
+    ms = _clamp_ts_ns(ts_ns) // 1_000_000
     sec, rem_ms = divmod(ms, 1000)
     dt = datetime.fromtimestamp(sec, tz=UTC)
     return f"{dt.strftime('%Y-%m-%d %H:%M:%S')}.{rem_ms:03d}"
@@ -1109,7 +1141,21 @@ class LokiShipper:
                 batch = self._drain_batch(max_items=self.cfg.batch_max_entries)
                 if not batch:
                     break
-                self._ship_batch(batch)
+                try:
+                    self._ship_batch(batch)
+                except Exception:
+                    backend = (
+                        self.cfg.shipper_backend
+                        if self.cfg.shipper_mode not in ("file", "alloy")
+                        else self.cfg.shipper_mode
+                    )
+                    LOGGER.exception(
+                        "Unhandled error shipping %d flows to %s",
+                        len(batch),
+                        backend,
+                    )
+                    self._record_push_error(backend)
+                    self.metrics.dropped_flows.inc(len(batch))
 
     def _ship_batch(self, batch: list[tuple[int, dict[str, Any], str]]) -> None:
         with self._ship_lock:
@@ -1423,8 +1469,8 @@ class LokiShipper:
                 "job": self.cfg.job,
                 "site": str(rec.get("site", self.cfg.site)),
                 "dir": str(rec.get("dir", "lan")),
-                "bytes": max(0, int(rec.get("bytes", 0) or 0)),
-                "packets": max(0, int(rec.get("packets", 0) or 0)),
+                "bytes": min(_UINT64_MAX, max(0, int(rec.get("bytes", 0) or 0))),
+                "packets": min(_UINT64_MAX, max(0, int(rec.get("packets", 0) or 0))),
                 "src_addr": str(rec.get("src_addr", "")),
                 "dst_addr": str(rec.get("dst_addr", "")),
                 "src_host": str(rec.get("src_host", "")),

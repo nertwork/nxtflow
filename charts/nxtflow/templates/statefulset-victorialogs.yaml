@@ -21,10 +21,18 @@ spec:
         {{- include "nxtflow.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: victorialogs
     spec:
+      {{- with .Values.victorialogs.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: victorialogs
           image: "{{ .Values.victorialogs.image.repository }}:{{ .Values.victorialogs.image.tag }}"
           imagePullPolicy: {{ .Values.victorialogs.image.pullPolicy }}
+          {{- with .Values.victorialogs.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           args:
             - "-storageDataPath=/victoria-logs-data"
             - "-retentionPeriod={{ .Values.victorialogs.retentionPeriod | default "7d" }}"

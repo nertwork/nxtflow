@@ -1637,3 +1637,67 @@ shipper:
     ):
         assert enr_app.main(["--config", str(full_yaml)]) == 2
         assert "Error starting enricher pipeline" in capsys.readouterr().err
+
+
+def test_timestamp_clamping_shipper_thread_resilience_and_header_validation(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from nxtflow.enricher.app import _format_ch_dt64_ms, _format_rfc3339_ns
+
+    # CRITICAL #1: ts_ns clamped to ClickHouse DateTime64(3) bounds [0, 2299-12-31T23:59:59.999Z]
+    assert _format_ch_dt64_ms(-10**12) == "1970-01-01 00:00:00.000"
+    assert _format_rfc3339_ns(-10**12) == "1970-01-01T00:00:00.000000000Z"
+    assert _format_ch_dt64_ms(10**22) == "2299-12-31 23:59:59.999"
+    assert _format_rfc3339_ns(10**22) == "2299-12-31T23:59:59.999000000Z"
+
+    # MEDIUM #5: EnricherConfig rejects CR/LF/NUL in header-bound config values
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        EnricherConfig(loki_bearer_token="tok\r\nX: 1")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        EnricherConfig(netbox_token="nb\x00tok")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        EnricherConfig(victorialogs_account_id="1\n2")
+
+    # CRITICAL #1: LokiShipper._run() catches unexpected exceptions without killing shipper thread
+    out_file = tmp_path / "resilient.jsonl"
+    cfg = EnricherConfig(
+        http_enabled=False,
+        rdns_enabled=False,
+        shipper_mode="file",
+        shipper_backend="loki",
+        shipper_file_path=str(out_file),
+        batch_max_entries=1,
+        batch_max_wait_seconds=0.02,
+    )
+    metrics = EnricherMetrics()
+    shipper = LokiShipper(cfg, metrics)
+    orig_ship = shipper._ship_batch
+    attempts = [0]
+    second_done = threading.Event()
+
+    def flaky_ship(batch: list[tuple[int, dict[str, object], str]]) -> None:
+        attempts[0] += 1
+        if attempts[0] == 1:
+            raise ValueError("simulated formatting crash")
+        orig_ship(batch)
+        second_done.set()
+
+    with patch.object(shipper, "_ship_batch", side_effect=flaky_ship):
+        shipper.start()
+        try:
+            shipper.enqueue(1700000000_000000000, {"src_addr": "10.0.0.1", "dst_addr": "1.1.1.1", "bytes": 10})
+            deadline = time.monotonic() + 2.0
+            while attempts[0] < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            assert shipper._thread is not None and shipper._thread.is_alive()
+
+            shipper.enqueue(1700000001_000000000, {"src_addr": "10.0.0.2", "dst_addr": "1.1.1.1", "bytes": 20})
+            assert second_done.wait(timeout=2.0)
+        finally:
+            shipper.stop(flush=False)
+
+    rendered = metrics.render().decode("utf-8")
+    assert "nxtflow_dropped_flows_total 1.0" in rendered
+    assert 'nxtflow_backend_push_errors_total{backend="file"} 1.0' in rendered
+    assert out_file.is_file() and "10.0.0.2" in out_file.read_text(encoding="utf-8")

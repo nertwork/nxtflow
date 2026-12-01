@@ -228,7 +228,9 @@ def test_compose_supporting_configs_schema() -> None:
     assert dash_prov["providers"][0]["options"]["path"] == "/var/lib/grafana/dashboards"
 
 
-def _run_grafana_entrypoint(tmp_path: Path, backend: str, extra_env: dict[str, str] | None = None) -> tuple[Path, str]:
+def _run_grafana_entrypoint(
+    tmp_path: Path, backend: str, extra_env: dict[str, str] | None = None, *, expect_ok: bool = True
+) -> tuple[Path, subprocess.CompletedProcess[str]]:
     dash_src = tmp_path / "dashboards-src"
     dash_src.mkdir(parents=True, exist_ok=True)
     real_dash_dir = REPO_ROOT / "charts" / "nxtflow" / "files" / "dashboards"
@@ -272,13 +274,15 @@ def _run_grafana_entrypoint(tmp_path: Path, backend: str, extra_env: dict[str, s
         text=True,
         check=False,
     )
-    assert res.returncode == 0, res.stderr
-    return dst_root, res.stdout
+    if expect_ok:
+        assert res.returncode == 0, res.stderr
+    return dst_root, res
 
 
 def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> None:
     # Default Loki backend
-    loki_root, loki_out = _run_grafana_entrypoint(tmp_path / "loki", "loki")
+    loki_root, loki_res = _run_grafana_entrypoint(tmp_path / "loki", "loki")
+    loki_out = loki_res.stdout
     raw_loki = (loki_root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
     assert "${DS_LOKI}" not in raw_loki
     assert "${DS_PROMETHEUS}" not in raw_loki
@@ -289,11 +293,12 @@ def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> N
     assert "PLUGINS=volkovlabs-echarts-panel" in loki_out
 
     # VictoriaLogs backend
-    vl_root, vl_out = _run_grafana_entrypoint(
+    vl_root, vl_res = _run_grafana_entrypoint(
         tmp_path / "vl",
         "victorialogs",
         {"NXTFLOW_VICTORIALOGS_URL": "http://vl.internal:9428"},
     )
+    vl_out = vl_res.stdout
     raw_vl = (vl_root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
     assert "${DS_VICTORIALOGS}" not in raw_vl
     assert "${DS_PROMETHEUS}" not in raw_vl
@@ -304,7 +309,7 @@ def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> N
     assert "victoriametrics-logs-datasource" in vl_out
 
     # ClickHouse backend
-    ch_root, ch_out = _run_grafana_entrypoint(
+    ch_root, ch_res = _run_grafana_entrypoint(
         tmp_path / "ch",
         "clickhouse",
         {
@@ -315,6 +320,7 @@ def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> N
             "NXTFLOW_CLICKHOUSE_PASSWORD": "secret",
         },
     )
+    ch_out = ch_res.stdout
     raw_ch = (ch_root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
     assert "${DS_CLICKHOUSE}" not in raw_ch
     assert "${DS_PROMETHEUS}" not in raw_ch
@@ -351,7 +357,75 @@ def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> N
     assert ch_tls_entry["secureJsonData"]["password"] == '01234"pass'
 
 
-def test_up_verify_scripts_and_makefile_targets() -> None:
+def test_grafana_entrypoint_hardening_and_ipv6(tmp_path: Path) -> None:
+    # HIGH #6: Reject invalid ClickHouse DB/table identifiers before SQL interpolation
+    for env_key, bad_val in (
+        ("NXTFLOW_CLICKHOUSE_DATABASE", "bad;db"),
+        ("NXTFLOW_CLICKHOUSE_DATABASE", "123bad"),
+        ("NXTFLOW_CLICKHOUSE_TABLE", "flows;DROP"),
+        ("NXTFLOW_CLICKHOUSE_TABLE", "bad-table"),
+    ):
+        _, res = _run_grafana_entrypoint(
+            tmp_path / f"bad_{env_key}_{bad_val}",
+            "clickhouse",
+            {env_key: bad_val},
+            expect_ok=False,
+        )
+        assert res.returncode != 0
+        assert "Invalid" in res.stderr
+
+    # HIGH #6: Special characters (', ", \, &, /, \r, \n) in NXTFLOW_JOB produce valid JSON across all backends
+    special_job = "foo'bar\"baz\\qux&1/2\r\n"
+    for backend in ("loki", "victorialogs", "clickhouse"):
+        root, _ = _run_grafana_entrypoint(
+            tmp_path / f"job_{backend}",
+            backend,
+            {"NXTFLOW_JOB": special_job},
+        )
+        raw_dash = (root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
+        assert "\\'" not in raw_dash
+        parsed = json.loads(raw_dash)
+        assert parsed["uid"] == "nxtflow-overview"
+        if backend == "clickhouse":
+            site_var = next(v for v in parsed["templating"]["list"] if v["name"] == "site")
+            assert r"""job = 'foo''bar"baz\\qux&1/2'""" in site_var["query"]["rawSql"]
+        elif backend == "victorialogs":
+            assert """job:="foo'bar\\"baz\\\\qux&1/2\"""" in parsed["panels"][0]["targets"][0]["expr"]
+        else:
+            assert """job="foo'bar\\"baz\\\\qux&1/2\"""" in parsed["panels"][0]["targets"][0]["expr"]
+
+    # HIGH #6: escape_yaml_dq strips \r and \n so passwords/URLs cannot inject YAML keys
+    nl_root, _ = _run_grafana_entrypoint(
+        tmp_path / "ch_newlines",
+        "clickhouse",
+        {
+            "NXTFLOW_CLICKHOUSE_URL": "http://ch.internal:8123",
+            "NXTFLOW_CLICKHOUSE_PASSWORD": "pass\r\ninjected: true",
+        },
+    )
+    nl_ds = yaml.safe_load((nl_root / "provisioning" / "datasources" / "datasources.yaml").read_text(encoding="utf-8"))
+    nl_entry = next(ds for ds in nl_ds["datasources"] if ds["uid"] == "clickhouse")
+    assert nl_entry["secureJsonData"]["password"] == "passinjected: true"
+    assert "injected" not in nl_entry["secureJsonData"]
+
+    # MEDIUM #4: Bracketed IPv6 URLs parse host & port cleanly
+    for label, ch_url, exp_host, exp_port, exp_secure in (
+        ("v6_port", "https://[::1]:8443", "::1", 8443, True),
+        ("v6_noport", "http://[2001:db8::1]", "2001:db8::1", 8123, False),
+    ):
+        v6_root, _ = _run_grafana_entrypoint(
+            tmp_path / label,
+            "clickhouse",
+            {"NXTFLOW_CLICKHOUSE_URL": ch_url},
+        )
+        v6_ds = yaml.safe_load((v6_root / "provisioning" / "datasources" / "datasources.yaml").read_text(encoding="utf-8"))
+        v6_entry = next(ds for ds in v6_ds["datasources"] if ds["uid"] == "clickhouse")
+        assert v6_entry["jsonData"]["host"] == exp_host
+        assert v6_entry["jsonData"]["port"] == exp_port
+        assert v6_entry["jsonData"]["secure"] is exp_secure
+
+
+def test_up_verify_scripts_and_makefile_targets(tmp_path: Path) -> None:
     for script_name in ("up.sh", "verify-stack.sh"):
         script = REPO_ROOT / "scripts" / script_name
         help_res = subprocess.run([str(script), "--help"], capture_output=True, text=True, check=False)
@@ -360,6 +434,43 @@ def test_up_verify_scripts_and_makefile_targets() -> None:
 
         bad_res = subprocess.run([str(script), "--backend", "invalid"], capture_output=True, text=True, check=False)
         assert bad_res.returncode != 0
+
+    verify_script = REPO_ROOT / "scripts" / "verify-stack.sh"
+    verify_text = verify_script.read_text(encoding="utf-8")
+    iso_dir = tmp_path / "verify_iso"
+    (iso_dir / "scripts").mkdir(parents=True)
+    iso_script = iso_dir / "scripts" / "verify-stack.sh"
+    iso_script.write_text(verify_text, encoding="utf-8")
+    iso_script.chmod(0o755)
+    (iso_dir / ".env").write_text("NXTFLOW_CLICKHOUSE_DATABASE='bad;db'\n", encoding="utf-8")
+    bad_ch = subprocess.run(
+        [str(iso_script), "--backend", "clickhouse"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_ch.returncode == 2
+    assert "Invalid ClickHouse identifier" in bad_ch.stderr
+
+    assert "escape_logsql_dq" in verify_text
+    assert 'query=job:=\\"${JOB_ESCAPED}\\" site:=\\"${SITE_ESCAPED}\\"' in verify_text
+    func_start = verify_text.index("escape_logsql_dq() {")
+    func_end = verify_text.index("}\n", func_start) + 1
+    func_def = verify_text[func_start:func_end]
+    esc_res = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'{func_def}\nescape_logsql_dq "$1"',
+            "_",
+            'a"b\\c\r\n',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert esc_res.returncode == 0, esc_res.stderr
+    assert esc_res.stdout == 'a\\"b\\\\c'
 
     makefile_text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     for target in ("up-victorialogs:", "up-clickhouse:", "verify-victorialogs:", "verify-clickhouse:"):

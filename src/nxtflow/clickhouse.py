@@ -23,7 +23,9 @@ from nxtflow.config import (
     NxtflowConfig,
     load_config,
     parse_range_seconds,
+    sanitize_url_for_display,
     validate_dir,
+    validate_header_value,
     validate_range,
     validate_sql_identifier,
 )
@@ -76,18 +78,31 @@ class ClickHouseClient:
             "Content-Type": "text/plain; charset=utf-8",
         }
         if self.config.clickhouse_user:
-            headers["X-ClickHouse-User"] = self.config.clickhouse_user
+            headers["X-ClickHouse-User"] = validate_header_value(
+                self.config.clickhouse_user, "clickhouse_user"
+            )
         if self.config.clickhouse_password:
-            headers["X-ClickHouse-Key"] = self.config.clickhouse_password
+            headers["X-ClickHouse-Key"] = validate_header_value(
+                self.config.clickhouse_password, "clickhouse_password"
+            )
         return headers
 
-    def query_sql(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def query_sql(
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+        *,
+        use_database: bool = True,
+    ) -> list[dict[str, Any]]:
         """Execute parameterized ClickHouse SQL returning FORMAT JSON rows."""
-        query_args: dict[str, str] = {"database": self._db}
+        query_args: dict[str, str] = {}
+        if use_database:
+            query_args["database"] = self._db
         for key, val in (params or {}).items():
             query_args[f"param_{key}"] = str(val)
         qs = urllib.parse.urlencode(query_args)
-        url = f"{self.config.clickhouse_url.rstrip('/')}/?{qs}"
+        base = self.config.clickhouse_url.rstrip("/")
+        url = f"{base}/?{qs}" if qs else f"{base}/"
         headers = self._build_headers()
 
         try:
@@ -114,8 +129,9 @@ class ClickHouseClient:
             UnicodeDecodeError,
             ValueError,
         ) as exc:
+            safe_url = sanitize_url_for_display(self.config.clickhouse_url)
             raise ClickHouseError(
-                f"ClickHouse request failed ({self.config.clickhouse_url}): {exc}"
+                f"ClickHouse request failed ({safe_url}): {exc}"
             ) from exc
 
         try:
@@ -188,11 +204,24 @@ class ClickHouseClient:
 
     def check_readiness(self) -> list[str]:
         """Verify ClickHouse reachability and discover registered site values."""
+        self.query_sql("SELECT 1 FORMAT JSON", use_database=False)
         sql = (
             f"SELECT DISTINCT site FROM {self._table_ref} "
-            f"WHERE job = {{job:String}} AND site != '' ORDER BY site ASC FORMAT JSON"
+            f"WHERE job = {{job:String}} AND ts >= now64(3, 'UTC') - INTERVAL 30 DAY "
+            f"AND site != '' ORDER BY site ASC FORMAT JSON"
         )
-        rows = self.query_sql(sql, {"job": self.config.job})
+        try:
+            rows = self.query_sql(sql, {"job": self.config.job})
+        except ClickHouseError as exc:
+            msg = str(exc)
+            if (
+                "UNKNOWN_TABLE" in msg
+                or "UNKNOWN_DATABASE" in msg
+                or "Code: 60." in msg
+                or "Code: 81." in msg
+            ):
+                return []
+            raise
         return [str(r["site"]) for r in rows if r.get("site")]
 
     def get_status_data(self, range_str: str = "5m") -> dict[str, Any]:
@@ -215,7 +244,7 @@ class ClickHouseClient:
             streams[f"{s}/{d}"] = val
         return {
             "backend": "clickhouse",
-            "url": self.config.clickhouse_url,
+            "url": sanitize_url_for_display(self.config.clickhouse_url),
             "database": self._db,
             "table": self._table,
             "job": self.config.job,
@@ -239,6 +268,7 @@ class ClickHouseClient:
         win, step = rate_window_and_step(range_str)
         range_s = parse_range_seconds(range_str)
         step_sec = parse_range_seconds(step)
+        expected_buckets = max(1, range_s // step_sec)
         dir_filter = [dir_val] if dir_val else ["down", "up", "lan"]
         dir_map = {"down": "download", "up": "upload", "lan": "lan"}
 
@@ -273,11 +303,15 @@ class ClickHouseClient:
                 rate_vals.append(v)
                 total_series[bucket] = total_series.get(bucket, 0.0) + v
 
+            max_bps = max(rate_vals) if rate_vals else 0.0
+            if rate_vals and len(rate_vals) < expected_buckets:
+                rate_vals.extend([0.0] * (expected_buckets - len(rate_vals)))
+
             results[label] = {
                 "bytes": total_bytes,
                 "bps": total_bytes / range_s * 8,
                 "p95_bps": percentile_95(rate_vals),
-                "max_bps": max(rate_vals) if rate_vals else 0.0,
+                "max_bps": max_bps,
             }
 
         grand_bytes = sum(v["bytes"] for v in results.values())
@@ -286,11 +320,16 @@ class ClickHouseClient:
                 round(results[label]["bytes"] / grand_bytes * 100, 1) if grand_bytes else 0.0
             )
 
+        total_vals = list(total_series.values())
+        total_max_bps = max(total_vals) if total_vals else 0.0
+        if total_vals and len(total_vals) < expected_buckets:
+            total_vals.extend([0.0] * (expected_buckets - len(total_vals)))
+
         results["total"] = {
             "bytes": grand_bytes,
             "bps": sum(v["bps"] for v in results.values()),
-            "p95_bps": percentile_95(list(total_series.values())),
-            "max_bps": max(total_series.values()) if total_series else 0.0,
+            "p95_bps": percentile_95(total_vals),
+            "max_bps": total_max_bps,
             "share_pct": 100.0 if grand_bytes else 0.0,
         }
 
@@ -407,7 +446,7 @@ class ClickHouseClient:
         params["limit"] = n
         sql = (
             f"SELECT dst_port, sum(bytes) AS total_bytes FROM {self._table_ref} "
-            f"WHERE {where_sql} "
+            f"WHERE {where_sql} AND dst_port > 0 AND dst_port < 10000 "
             f"GROUP BY dst_port ORDER BY total_bytes DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         rows = self.query_sql(sql, params)

@@ -399,3 +399,43 @@ shipper:
             assert 'nxtflow_backend_push_errors_total{backend="victorialogs"} 1.0' in metrics_text
         finally:
             pipeline.stop()
+
+
+def test_victorialogs_hardening_regressions(monkeypatch: pytest.MonkeyPatch) -> None:
+    # HIGH #5: NXTFLOW_VICTORIALOGS_TLS_VERIFY parsed from env & exposed in redacted_dict()
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_TLS_VERIFY", "false")
+    cfg_env = load_config()
+    assert cfg_env.victorialogs_tls_verify is False
+    assert cfg_env.redacted_dict()["victorialogs_tls_verify"] is False
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_TLS_VERIFY", "")
+    assert load_config().victorialogs_tls_verify is None
+
+    # MEDIUM #5: reject CR/LF/NUL in header-bound config values & strip userinfo in URLs
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        NxtflowConfig(victorialogs_token="tok\r\nBad: 1")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        load_config(victorialogs_account_id="10\n", victorialogs_project_id="20")
+
+    bad_url_cfg = NxtflowConfig(
+        backend="victorialogs",
+        victorialogs_url="http://alice:redactme@127.0.0.1:1",
+    )
+    assert bad_url_cfg.redacted_dict()["victorialogs_url"] == "http://127.0.0.1:1"
+    with pytest.raises(VictoriaLogsError) as err_exc:
+        VictoriaLogsClient(bad_url_cfg).check_readiness()
+    assert "redactme" not in str(err_exc.value)
+    assert "http://127.0.0.1:1" in str(err_exc.value)
+
+    with _MockVictoriaLogsServer() as srv:
+        from unittest.mock import patch
+
+        parsed = urllib.parse.urlparse(srv.url)
+        authed_url = f"http://alice:redactme@{parsed.netloc}"
+        st_client = VictoriaLogsClient(NxtflowConfig(backend="victorialogs", victorialogs_url=authed_url))
+        with patch.object(st_client, "request_json", return_value={}):
+            assert st_client.get_status_data()["url"] == srv.url
+
+        # MEDIUM #2: top-ports uses <10000 port filter
+        client = VictoriaLogsClient(NxtflowConfig(backend="victorialogs", victorialogs_url=srv.url))
+        client.get_top_ports_data(n=5)
+        assert any("dst_port:>0 dst_port:<10000" in q for q in srv.queries)

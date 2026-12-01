@@ -28,7 +28,9 @@ from nxtflow.config import (
     load_config,
     parse_range_seconds,
     sanitize_logsql_regex,
+    sanitize_url_for_display,
     validate_dir,
+    validate_header_value,
     validate_range,
 )
 
@@ -69,14 +71,21 @@ class VictoriaLogsClient:
             "Content-Type": "application/x-www-form-urlencoded",
         }
         if self.config.victorialogs_token:
-            headers["Authorization"] = f"Bearer {self.config.victorialogs_token}"
+            tok = validate_header_value(self.config.victorialogs_token, "victorialogs_token")
+            headers["Authorization"] = f"Bearer {tok}"
         elif self.config.victorialogs_user or self.config.victorialogs_password:
-            creds = f"{self.config.victorialogs_user}:{self.config.victorialogs_password}".encode()
+            usr = validate_header_value(self.config.victorialogs_user, "victorialogs_user")
+            pwd = validate_header_value(self.config.victorialogs_password, "victorialogs_password")
+            creds = f"{usr}:{pwd}".encode()
             headers["Authorization"] = f"Basic {base64.b64encode(creds).decode('ascii')}"
         if self.config.victorialogs_account_id:
-            headers["AccountID"] = self.config.victorialogs_account_id
+            headers["AccountID"] = validate_header_value(
+                self.config.victorialogs_account_id, "victorialogs_account_id"
+            )
         if self.config.victorialogs_project_id:
-            headers["ProjectID"] = self.config.victorialogs_project_id
+            headers["ProjectID"] = validate_header_value(
+                self.config.victorialogs_project_id, "victorialogs_project_id"
+            )
         return headers
 
     def _post_raw(self, endpoint: str, params: dict[str, Any] | None = None) -> str:
@@ -102,8 +111,9 @@ class VictoriaLogsClient:
             UnicodeDecodeError,
             ValueError,
         ) as exc:
+            safe_url = sanitize_url_for_display(self.config.victorialogs_url)
             raise VictoriaLogsError(
-                f"VictoriaLogs request failed ({self.config.victorialogs_url}): {exc}"
+                f"VictoriaLogs request failed ({safe_url}): {exc}"
             ) from exc
 
     def request_json(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -259,7 +269,7 @@ class VictoriaLogsClient:
             streams[f"{s}/{d}"] = val
         return {
             "backend": "victorialogs",
-            "url": self.config.victorialogs_url,
+            "url": sanitize_url_for_display(self.config.victorialogs_url),
             "job": self.config.job,
             "sites_registered": sites,
             "active_streams": len(streams),
@@ -423,7 +433,7 @@ class VictoriaLogsClient:
         base_sel = self._base_filter(dir_val, site_val)
         end_ts = int(time.time())
         expr = (
-            f'_time:{range_str} {base_sel} dst_port:!="" '
+            f"_time:{range_str} {base_sel} dst_port:>0 dst_port:<10000 "
             f"| stats by (dst_port) sum(bytes) as total_bytes "
             f"| sort by (total_bytes desc) | limit {n}"
         )
