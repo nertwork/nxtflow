@@ -47,7 +47,7 @@ jobs:
         run: ruff check src tests scripts .github/scripts
 
       - name: Run Python Unit Tests
-        run: pytest -v tests/test_enricher.py tests/test_cli.py tests/test_mcp.py tests/test_victorialogs.py tests/test_clickhouse.py tests/test_compose.py
+        run: pytest -v tests/test_enricher.py tests/test_cli.py tests/test_mcp.py tests/test_victorialogs.py tests/test_clickhouse.py tests/test_compose.py tests/test_ui.py
 
   helm-lint-and-template:
     name: Helm Lint, Schema & Template

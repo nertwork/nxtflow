@@ -211,6 +211,33 @@ mcp:
     limits:
       memory: 256Mi
 
+ui:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: ghcr.io/nertwork/nxtflow-mcp
+    tag: ""  # Defaults to v<Chart.AppVersion> when empty
+    pullPolicy: IfNotPresent
+  port: 8080
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts: []
+    tls: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 monitoring:
   serviceMonitor:
     enabled: false

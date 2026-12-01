@@ -30,9 +30,13 @@ dev = [
 nxtflow = "nxtflow.cli:main"
 nxtflow-mcp = "nxtflow.mcp_server:main"
 nxtflow-enricher = "nxtflow.enricher.app:main"
+nxtflow-ui = "nxtflow.ui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+nxtflow = ["ui/static/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
