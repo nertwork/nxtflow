@@ -1,4 +1,4 @@
-"""nxtflow CLI — query multi-site NetFlow/IPFIX/sFlow telemetry from Loki."""
+"""nxtflow CLI — query multi-site NetFlow/IPFIX/sFlow telemetry."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 
 import yaml
 
+from nxtflow.backends import BackendError, create_backend_client, safe_int
 from nxtflow.config import load_config, validate_dir, validate_range
-from nxtflow.loki import LokiClient, LokiError, _safe_int
 
 
 def fmt_bytes(b: float) -> str:
@@ -41,6 +41,13 @@ def _make_common_parser(with_defaults: bool = False) -> argparse.ArgumentParser:
     p.add_argument("--site", dest="site_val", default=default_none, help="Site label filter")
     p.add_argument("-n", "--limit", type=int, default=default_none, help="Maximum results to return")
     p.add_argument("--json", dest="as_json", action="store_true", default=default_false, help="Output JSON")
+    p.add_argument(
+        "--backend",
+        dest="backend",
+        choices=("loki", "victorialogs", "clickhouse"),
+        default=default_none,
+        help="Telemetry storage backend (loki|victorialogs|clickhouse)",
+    )
     p.add_argument("--config", dest="config_file", default=default_none, help="Path to YAML config file")
     return p
 
@@ -51,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="nxtflow",
-        description="Query multi-site NetFlow/IPFIX/sFlow telemetry from Loki.",
+        description="Query multi-site NetFlow/IPFIX/sFlow telemetry.",
         parents=[top_common],
     )
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -115,7 +122,12 @@ def _render_status(st: dict, as_json: bool) -> None:
     if as_json:
         print(json.dumps(st, indent=2))
         return
-    print(f"nxtflow Collector Status (last {st['range']}, Loki={st['loki_url']})")
+    backend = st.get("backend", "loki")
+    if backend == "loki":
+        endpoint_info = f"Loki={st.get('loki_url', '')}"
+    else:
+        endpoint_info = f"{backend}={st.get('url', st.get('loki_url', ''))}"
+    print(f"nxtflow Collector Status (last {st['range']}, {endpoint_info})")
     print(
         f"  Sites registered: {', '.join(st['sites_registered']) or 'none'} "
         f"| Active streams: {st['active_streams']}/{st['expected_streams']}"
@@ -233,7 +245,7 @@ def _render_search(term: str, total: int, rows: list[dict], range_str: str, as_j
         raw_port = line.get("dst_port")
         port = "?" if raw_port is None or raw_port == "" else str(raw_port)
         proto = str(line.get("proto") or "?")
-        b = fmt_bytes(_safe_int(line.get("bytes"), 0))
+        b = fmt_bytes(safe_int(line.get("bytes"), 0))
         print(f"  [{site:5s}] {src:22s} -> {dst:22s} :{port:<6} {proto:4s} {b}")
 
 
@@ -259,7 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         range_str = validate_range(args.range)
         dir_val = validate_dir(args.dir_val)
-        cfg = load_config(config_file=args.config_file)
+        cfg = load_config(config_file=args.config_file, backend=getattr(args, "backend", None))
     except (ValueError, TypeError, OSError, yaml.YAMLError) as exc:
         if as_json:
             print(json.dumps({"error": str(exc)}), file=sys.stderr)
@@ -279,7 +291,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        client = LokiClient(cfg)
+        client = create_backend_client(cfg)
         if cmd in ("status", "health"):
             _render_status(client.get_status_data(range_str=range_str), as_json)
         elif cmd in ("summary", "traffic"):
@@ -319,7 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             n = _resolve_limit(args, 500)
             mapping = client.get_directory_data(range_str=range_str, site_val=args.site_val, limit=n)
             _render_directory(mapping, range_str, as_json)
-    except (LokiError, ValueError, OSError) as exc:
+    except (BackendError, ValueError, OSError) as exc:
         if as_json:
             print(json.dumps({"error": str(exc)}), file=sys.stderr)
         else:

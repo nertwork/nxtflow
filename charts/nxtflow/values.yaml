@@ -1,9 +1,14 @@
 # Default values for nxtflow.
-# Standalone mode (tags.standalone=true) deploys bundled Loki, Prometheus, and Grafana.
-# Integrated mode (tags.standalone=false) connects to your existing Loki, Prometheus, and Grafana stack.
+# Standalone mode (tags.standalone=true) deploys the bundled storage backend (Loki by default,
+# or VictoriaLogs / ClickHouse via storage.backend), Prometheus, and Grafana.
+# Integrated mode (tags.standalone=false) connects to your existing Loki/VictoriaLogs/ClickHouse, Prometheus, and Grafana stack.
 
 tags:
   standalone: true
+
+storage:
+  # Supported storage backends: "loki" (default), "victorialogs", "clickhouse"
+  backend: "loki"
 
 nameOverride: ""
 fullnameOverride: ""
@@ -129,7 +134,7 @@ enricher:
     stripDomain: false
 
   shipper:
-    # Supported modes: "direct" (HTTP gzip push to Loki), "alloy" (file + Alloy sidecar), "file"
+    # Supported modes: "direct" (HTTP gzip push to active backend), "alloy" (Loki only: file + Alloy sidecar), "file"
     mode: "direct"
     loki:
       batchMaxEntries: 500
@@ -139,6 +144,22 @@ enricher:
       initialBackoffSeconds: 0.5
       maxBackoffSeconds: 15.0
       timeoutSeconds: 10.0
+    victorialogs:
+      batchMaxEntries: 500
+      batchMaxWaitSeconds: 1.0
+      ringBufferMaxFlows: 50000
+      maxRetries: 5
+      initialBackoffSeconds: 0.5
+      maxBackoffSeconds: 15.0
+      timeoutSeconds: 10.0
+    clickhouse:
+      batchMaxEntries: 1000
+      batchMaxWaitSeconds: 2.0
+      ringBufferMaxFlows: 50000
+      maxRetries: 5
+      initialBackoffSeconds: 0.5
+      maxBackoffSeconds: 15.0
+      timeoutSeconds: 15.0
     file:
       path: "/var/log/nxtflow/flows.jsonl"
       truncateAtBytes: 52428800
@@ -203,7 +224,7 @@ monitoring:
     clusterLabel: ""
     additionalLabels: {}
 
-# External Loki target (used when tags.standalone=false or bundled.loki.enabled=false)
+# External Loki target (used when storage.backend=loki and tags.standalone=false or bundled.loki.enabled=false)
 externalLoki:
   url: ""
   tenantId: ""
@@ -218,6 +239,87 @@ externalLoki:
     username: ""
     password: ""
     bearerToken: ""
+
+# External VictoriaLogs target (used when storage.backend=victorialogs and tags.standalone=false or bundled.victorialogs.enabled=false)
+externalVictoriaLogs:
+  url: ""
+  accountId: ""
+  projectId: ""
+  tls:
+    insecureSkipVerify: false
+    caFile: ""
+    existingCaConfigMap: ""
+  auth:
+    type: ""
+    existingSecret: ""
+    username: ""
+    password: ""
+    bearerToken: ""
+
+# External ClickHouse target (used when storage.backend=clickhouse and tags.standalone=false or bundled.clickhouse.enabled=false)
+externalClickHouse:
+  url: ""
+  database: "nxtflow"
+  table: "flows"
+  ttlDays: 7
+  autoCreateTable: true
+  tls:
+    insecureSkipVerify: false
+    caFile: ""
+    existingCaConfigMap: ""
+  auth:
+    existingSecret: ""
+    username: ""
+    password: ""
+
+# Bundled VictoriaLogs (auto-enabled when tags.standalone=true and storage.backend=victorialogs unless bundled.victorialogs.enabled=false)
+victorialogs:
+  image:
+    repository: victoriametrics/victoria-logs
+    tag: v1.24.0-victorialogs
+    pullPolicy: IfNotPresent
+  retentionPeriod: "7d"
+  service:
+    type: ClusterIP
+    port: 9428
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClassName: ""
+  extraArgs: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# Bundled ClickHouse (auto-enabled when tags.standalone=true and storage.backend=clickhouse unless bundled.clickhouse.enabled=false)
+clickhouse:
+  image:
+    repository: clickhouse/clickhouse-server
+    tag: 25.8-alpine
+    pullPolicy: IfNotPresent
+  database: "nxtflow"
+  table: "flows"
+  ttlDays: 7
+  autoCreateTable: true
+  username: "default"
+  password: ""
+  service:
+    type: ClusterIP
+    httpPort: 8123
+    nativePort: 9000
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
 
 # Note: "enabled" is intentionally omitted from loki, prometheus, and grafana so
 # Helm v4 tags.standalone controls all three subcharts unless explicitly overridden.
@@ -289,6 +391,8 @@ grafana:
   externalPrometheusUrl: ""
   datasourceUids:
     loki: ""
+    victorialogs: ""
+    clickhouse: ""
     prometheus: ""
   sankey:
     # "echarts" uses signed volkovlabs-echarts-panel; "netsage" uses netsage-sankey-panel

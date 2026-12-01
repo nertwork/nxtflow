@@ -26,6 +26,7 @@ from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
@@ -33,7 +34,7 @@ from typing import Any, NoReturn, TextIO
 import yaml
 from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 
-from nxtflow.config import parse_tls_verify
+from nxtflow.config import parse_tls_verify, parse_ttl_days, validate_backend, validate_sql_identifier
 from nxtflow.enricher.default_cidrs import (
     PROTO_MAP,
     PUBLIC_WELL_KNOWN_IPS,
@@ -371,6 +372,7 @@ class EnricherConfig:
     netbox_strip_domain: bool = False
 
     shipper_mode: str = "direct"  # "direct" | "file" | "alloy"
+    shipper_backend: str = "loki"  # "loki" | "victorialogs" | "clickhouse"
     loki_url: str = ""
     loki_tenant_id: str = ""
     loki_username: str = ""
@@ -379,6 +381,25 @@ class EnricherConfig:
     loki_tls_verify: bool | str = True
     loki_ca_file: str = ""
     loki_timeout_seconds: float = 10.0
+    victorialogs_url: str = ""
+    victorialogs_username: str = ""
+    victorialogs_password: str = ""
+    victorialogs_bearer_token: str = ""
+    victorialogs_account_id: str = ""
+    victorialogs_project_id: str = ""
+    victorialogs_tls_verify: bool | str = True
+    victorialogs_ca_file: str = ""
+    victorialogs_timeout_seconds: float = 10.0
+    clickhouse_url: str = ""
+    clickhouse_database: str = "nxtflow"
+    clickhouse_table: str = "flows"
+    clickhouse_username: str = "default"
+    clickhouse_password: str = ""
+    clickhouse_ttl_days: int = 7
+    clickhouse_auto_create_table: bool = True
+    clickhouse_tls_verify: bool | str = True
+    clickhouse_ca_file: str = ""
+    clickhouse_timeout_seconds: float = 10.0
     batch_max_entries: int = 500
     batch_max_wait_seconds: float = 1.0
     ring_buffer_max_flows: int = 50000
@@ -390,6 +411,10 @@ class EnricherConfig:
     max_decompressed_bytes: int | None = None
 
     def clamp_bounds(self) -> None:
+        self.shipper_backend = validate_backend(self.shipper_backend)
+        self.clickhouse_database = validate_sql_identifier(self.clickhouse_database, "clickhouse_database")
+        self.clickhouse_table = validate_sql_identifier(self.clickhouse_table, "clickhouse_table")
+        self.clickhouse_ttl_days = parse_ttl_days(self.clickhouse_ttl_days)
         self.ring_buffer_max_flows = max(1, int(self.ring_buffer_max_flows))
         self.batch_max_entries = max(1, int(self.batch_max_entries))
         self.batch_max_wait_seconds = max(0.01, float(self.batch_max_wait_seconds))
@@ -401,6 +426,8 @@ class EnricherConfig:
         self.initial_backoff_seconds = max(0.0, float(self.initial_backoff_seconds))
         self.max_backoff_seconds = max(self.initial_backoff_seconds, float(self.max_backoff_seconds))
         self.loki_timeout_seconds = max(0.1, float(self.loki_timeout_seconds))
+        self.victorialogs_timeout_seconds = max(0.1, float(self.victorialogs_timeout_seconds))
+        self.clickhouse_timeout_seconds = max(0.1, float(self.clickhouse_timeout_seconds))
         self.netbox_timeout_seconds = max(0.1, float(self.netbox_timeout_seconds))
         self.rdns_timeout_seconds = max(0.05, float(self.rdns_timeout_seconds))
         self.rdns_max_entries = max(1, int(self.rdns_max_entries))
@@ -411,12 +438,29 @@ class EnricherConfig:
         self.clamp_bounds()
 
 
+def _apply_batch_settings(cfg: EnricherConfig, section: dict[str, Any]) -> None:
+    if section.get("batchMaxEntries") is not None:
+        cfg.batch_max_entries = int(section["batchMaxEntries"])
+    if section.get("batchMaxWaitSeconds") is not None:
+        cfg.batch_max_wait_seconds = float(section["batchMaxWaitSeconds"])
+    if section.get("ringBufferMaxFlows") is not None:
+        cfg.ring_buffer_max_flows = int(section["ringBufferMaxFlows"])
+    if section.get("maxRetries") is not None:
+        cfg.max_retries = int(section["maxRetries"])
+    if section.get("initialBackoffSeconds") is not None:
+        cfg.initial_backoff_seconds = float(section["initialBackoffSeconds"])
+    if section.get("maxBackoffSeconds") is not None:
+        cfg.max_backoff_seconds = float(section["maxBackoffSeconds"])
+
+
 def load_enricher_config(
     config_file: str | Path | None = None,
     **overrides: Any,
 ) -> EnricherConfig:
     """Load enricher YAML configuration with environment variable overrides."""
     cfg = EnricherConfig()
+    vl_sec_yaml: dict[str, Any] = {}
+    ch_sec_yaml: dict[str, Any] = {}
 
     env_path = os.environ.get("NXTFLOW_CONFIG_FILE", "").strip()
     default_path = Path("/etc/nxtflow/enricher.yaml")
@@ -548,6 +592,8 @@ def load_enricher_config(
         if isinstance(shipper, dict):
             if shipper.get("mode") is not None:
                 cfg.shipper_mode = str(shipper["mode"]).strip().lower()
+            if shipper.get("backend") is not None:
+                cfg.shipper_backend = validate_backend(shipper["backend"])
             loki_sec = shipper.get("loki") or {}
             if isinstance(loki_sec, dict):
                 if loki_sec.get("url") is not None:
@@ -566,18 +612,57 @@ def load_enricher_config(
                     cfg.loki_ca_file = str(loki_sec["caFile"])
                 if loki_sec.get("timeoutSeconds") is not None:
                     cfg.loki_timeout_seconds = float(loki_sec["timeoutSeconds"])
-                if loki_sec.get("batchMaxEntries") is not None:
-                    cfg.batch_max_entries = int(loki_sec["batchMaxEntries"])
-                if loki_sec.get("batchMaxWaitSeconds") is not None:
-                    cfg.batch_max_wait_seconds = float(loki_sec["batchMaxWaitSeconds"])
-                if loki_sec.get("ringBufferMaxFlows") is not None:
-                    cfg.ring_buffer_max_flows = int(loki_sec["ringBufferMaxFlows"])
-                if loki_sec.get("maxRetries") is not None:
-                    cfg.max_retries = int(loki_sec["maxRetries"])
-                if loki_sec.get("initialBackoffSeconds") is not None:
-                    cfg.initial_backoff_seconds = float(loki_sec["initialBackoffSeconds"])
-                if loki_sec.get("maxBackoffSeconds") is not None:
-                    cfg.max_backoff_seconds = float(loki_sec["maxBackoffSeconds"])
+                _apply_batch_settings(cfg, loki_sec)
+            vl_sec = shipper.get("victorialogs") or {}
+            if isinstance(vl_sec, dict):
+                vl_sec_yaml = vl_sec
+                if vl_sec.get("url") is not None:
+                    cfg.victorialogs_url = str(vl_sec["url"]).rstrip("/")
+                if vl_sec.get("username") is not None:
+                    cfg.victorialogs_username = str(vl_sec["username"])
+                if vl_sec.get("password") is not None:
+                    cfg.victorialogs_password = str(vl_sec["password"])
+                if vl_sec.get("bearerToken") is not None:
+                    cfg.victorialogs_bearer_token = str(vl_sec["bearerToken"])
+                if vl_sec.get("accountId") is not None:
+                    cfg.victorialogs_account_id = str(vl_sec["accountId"])
+                if vl_sec.get("projectId") is not None:
+                    cfg.victorialogs_project_id = str(vl_sec["projectId"])
+                if "tlsVerify" in vl_sec and vl_sec["tlsVerify"] is not None:
+                    cfg.victorialogs_tls_verify = parse_tls_verify(vl_sec["tlsVerify"])
+                if vl_sec.get("caFile") is not None:
+                    cfg.victorialogs_ca_file = str(vl_sec["caFile"])
+                if vl_sec.get("timeoutSeconds") is not None:
+                    cfg.victorialogs_timeout_seconds = float(vl_sec["timeoutSeconds"])
+            ch_sec = shipper.get("clickhouse") or {}
+            if isinstance(ch_sec, dict):
+                ch_sec_yaml = ch_sec
+                if ch_sec.get("url") is not None:
+                    cfg.clickhouse_url = str(ch_sec["url"]).rstrip("/")
+                if ch_sec.get("database") is not None:
+                    cfg.clickhouse_database = validate_sql_identifier(
+                        str(ch_sec["database"]), "clickhouse.database"
+                    )
+                if ch_sec.get("table") is not None:
+                    cfg.clickhouse_table = validate_sql_identifier(
+                        str(ch_sec["table"]), "clickhouse.table"
+                    )
+                if ch_sec.get("username") is not None:
+                    cfg.clickhouse_username = str(ch_sec["username"])
+                if ch_sec.get("password") is not None:
+                    cfg.clickhouse_password = str(ch_sec["password"])
+                if ch_sec.get("ttlDays") is not None:
+                    cfg.clickhouse_ttl_days = parse_ttl_days(ch_sec["ttlDays"])
+                if "autoCreateTable" in ch_sec and ch_sec["autoCreateTable"] is not None:
+                    cfg.clickhouse_auto_create_table = _parse_bool(
+                        ch_sec["autoCreateTable"], cfg.clickhouse_auto_create_table
+                    )
+                if "tlsVerify" in ch_sec and ch_sec["tlsVerify"] is not None:
+                    cfg.clickhouse_tls_verify = parse_tls_verify(ch_sec["tlsVerify"])
+                if ch_sec.get("caFile") is not None:
+                    cfg.clickhouse_ca_file = str(ch_sec["caFile"])
+                if ch_sec.get("timeoutSeconds") is not None:
+                    cfg.clickhouse_timeout_seconds = float(ch_sec["timeoutSeconds"])
             sfile = shipper.get("file") or {}
             if isinstance(sfile, dict):
                 if sfile.get("path") is not None:
@@ -586,6 +671,13 @@ def load_enricher_config(
                     cfg.shipper_file_truncate_bytes = int(sfile["truncateAtBytes"])
 
     # Environment overrides
+    if os.environ.get("NXTFLOW_BACKEND", "").strip():
+        cfg.shipper_backend = validate_backend(os.environ["NXTFLOW_BACKEND"])
+    if cfg.shipper_backend == "victorialogs" and vl_sec_yaml:
+        _apply_batch_settings(cfg, vl_sec_yaml)
+    elif cfg.shipper_backend == "clickhouse" and ch_sec_yaml:
+        _apply_batch_settings(cfg, ch_sec_yaml)
+
     if os.environ.get("NXTFLOW_SITE", "").strip():
         cfg.site = os.environ["NXTFLOW_SITE"].strip()
     if os.environ.get("NXTFLOW_JOB", "").strip():
@@ -615,7 +707,46 @@ def load_enricher_config(
     if "NXTFLOW_LOKI_TOKEN" in os.environ:
         cfg.loki_bearer_token = os.environ["NXTFLOW_LOKI_TOKEN"].strip()
     if "NXTFLOW_TLS_VERIFY" in os.environ:
-        cfg.loki_tls_verify = parse_tls_verify(os.environ["NXTFLOW_TLS_VERIFY"])
+        parsed_tls = parse_tls_verify(os.environ["NXTFLOW_TLS_VERIFY"])
+        cfg.loki_tls_verify = parsed_tls
+        cfg.victorialogs_tls_verify = parsed_tls
+        cfg.clickhouse_tls_verify = parsed_tls
+    if os.environ.get("NXTFLOW_VICTORIALOGS_URL", "").strip():
+        cfg.victorialogs_url = os.environ["NXTFLOW_VICTORIALOGS_URL"].strip().rstrip("/")
+    if "NXTFLOW_VICTORIALOGS_USERNAME" in os.environ:
+        cfg.victorialogs_username = os.environ["NXTFLOW_VICTORIALOGS_USERNAME"].strip()
+    elif "NXTFLOW_VICTORIALOGS_USER" in os.environ:
+        cfg.victorialogs_username = os.environ["NXTFLOW_VICTORIALOGS_USER"].strip()
+    if "NXTFLOW_VICTORIALOGS_PASSWORD" in os.environ:
+        cfg.victorialogs_password = os.environ["NXTFLOW_VICTORIALOGS_PASSWORD"]
+    if "NXTFLOW_VICTORIALOGS_TOKEN" in os.environ:
+        cfg.victorialogs_bearer_token = os.environ["NXTFLOW_VICTORIALOGS_TOKEN"].strip()
+    if "NXTFLOW_VICTORIALOGS_ACCOUNT_ID" in os.environ:
+        cfg.victorialogs_account_id = os.environ["NXTFLOW_VICTORIALOGS_ACCOUNT_ID"].strip()
+    if "NXTFLOW_VICTORIALOGS_PROJECT_ID" in os.environ:
+        cfg.victorialogs_project_id = os.environ["NXTFLOW_VICTORIALOGS_PROJECT_ID"].strip()
+    if "NXTFLOW_VICTORIALOGS_TLS_VERIFY" in os.environ:
+        cfg.victorialogs_tls_verify = parse_tls_verify(os.environ["NXTFLOW_VICTORIALOGS_TLS_VERIFY"])
+    if os.environ.get("NXTFLOW_CLICKHOUSE_URL", "").strip():
+        cfg.clickhouse_url = os.environ["NXTFLOW_CLICKHOUSE_URL"].strip().rstrip("/")
+    if os.environ.get("NXTFLOW_CLICKHOUSE_DATABASE", "").strip():
+        cfg.clickhouse_database = validate_sql_identifier(
+            os.environ["NXTFLOW_CLICKHOUSE_DATABASE"], "NXTFLOW_CLICKHOUSE_DATABASE"
+        )
+    if os.environ.get("NXTFLOW_CLICKHOUSE_TABLE", "").strip():
+        cfg.clickhouse_table = validate_sql_identifier(
+            os.environ["NXTFLOW_CLICKHOUSE_TABLE"], "NXTFLOW_CLICKHOUSE_TABLE"
+        )
+    if os.environ.get("NXTFLOW_CLICKHOUSE_USERNAME", "").strip():
+        cfg.clickhouse_username = os.environ["NXTFLOW_CLICKHOUSE_USERNAME"].strip()
+    elif os.environ.get("NXTFLOW_CLICKHOUSE_USER", "").strip():
+        cfg.clickhouse_username = os.environ["NXTFLOW_CLICKHOUSE_USER"].strip()
+    if "NXTFLOW_CLICKHOUSE_PASSWORD" in os.environ:
+        cfg.clickhouse_password = os.environ["NXTFLOW_CLICKHOUSE_PASSWORD"]
+    if "NXTFLOW_CLICKHOUSE_TTL_DAYS" in os.environ:
+        cfg.clickhouse_ttl_days = parse_ttl_days(os.environ["NXTFLOW_CLICKHOUSE_TTL_DAYS"])
+    if "NXTFLOW_CLICKHOUSE_TLS_VERIFY" in os.environ:
+        cfg.clickhouse_tls_verify = parse_tls_verify(os.environ["NXTFLOW_CLICKHOUSE_TLS_VERIFY"])
     if "NXTFLOW_NETBOX_ENABLED" in os.environ:
         cfg.netbox_enabled = _parse_bool(os.environ["NXTFLOW_NETBOX_ENABLED"], cfg.netbox_enabled)
     if os.environ.get("NXTFLOW_NETBOX_URL", "").strip():
@@ -659,6 +790,18 @@ class EnricherMetrics:
         self.loki_push_errors = Counter(
             "nxtflow_loki_push_errors",
             "Total failed Loki HTTP push batches",
+            registry=self.registry,
+        )
+        self.backend_push_requests = Counter(
+            "nxtflow_backend_push_requests",
+            "Total backend HTTP push attempts by backend and status category",
+            ["backend", "status"],
+            registry=self.registry,
+        )
+        self.backend_push_errors = Counter(
+            "nxtflow_backend_push_errors",
+            "Total failed backend HTTP push batches",
+            ["backend"],
             registry=self.registry,
         )
         self.dropped_flows = Counter(
@@ -873,8 +1016,21 @@ class NetBoxSync:
         return True
 
 
+def _format_rfc3339_ns(ts_ns: int) -> str:
+    sec, nsec = divmod(int(ts_ns), 1_000_000_000)
+    dt = datetime.fromtimestamp(sec, tz=UTC)
+    return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{nsec:09d}Z"
+
+
+def _format_ch_dt64_ms(ts_ns: int) -> str:
+    ms = int(ts_ns) // 1_000_000
+    sec, rem_ms = divmod(ms, 1000)
+    dt = datetime.fromtimestamp(sec, tz=UTC)
+    return f"{dt.strftime('%Y-%m-%d %H:%M:%S')}.{rem_ms:03d}"
+
+
 class LokiShipper:
-    """Thread-safe bounded ring buffer + background shipper (Loki gzip HTTP or JSONL file)."""
+    """Thread-safe bounded ring buffer + background shipper (Loki, VictoriaLogs, ClickHouse, or JSONL file)."""
 
     def __init__(self, cfg: EnricherConfig, metrics: EnricherMetrics) -> None:
         cfg.clamp_bounds()
@@ -884,12 +1040,21 @@ class LokiShipper:
         self._cond = threading.Condition()
         self._ship_lock = threading.Lock()
         self._stop_event = threading.Event()
-        self._ssl_ctx: ssl.SSLContext | None = (
-            _build_ssl_context(cfg.loki_tls_verify, cfg.loki_ca_file)
-            if cfg.shipper_mode not in ("file", "alloy") and cfg.loki_url
-            else None
-        )
+        self._ch_ddl_done = False
+        self._ssl_ctx: ssl.SSLContext | None = self._init_ssl_ctx()
         self._thread: threading.Thread | None = None
+
+    def _init_ssl_ctx(self) -> ssl.SSLContext | None:
+        if self.cfg.shipper_mode in ("file", "alloy"):
+            return None
+        backend = self.cfg.shipper_backend
+        if backend == "loki" and self.cfg.loki_url:
+            return _build_ssl_context(self.cfg.loki_tls_verify, self.cfg.loki_ca_file)
+        if backend == "victorialogs" and self.cfg.victorialogs_url:
+            return _build_ssl_context(self.cfg.victorialogs_tls_verify, self.cfg.victorialogs_ca_file)
+        if backend == "clickhouse" and self.cfg.clickhouse_url:
+            return _build_ssl_context(self.cfg.clickhouse_tls_verify, self.cfg.clickhouse_ca_file)
+        return None
 
     def start(self) -> None:
         if self._thread is not None:
@@ -951,6 +1116,17 @@ class LokiShipper:
             if self.cfg.shipper_mode in ("file", "alloy"):
                 self._write_file_batch(batch)
                 return
+            backend = self.cfg.shipper_backend
+            if backend == "victorialogs":
+                if not self.cfg.victorialogs_url:
+                    return
+                self._push_victorialogs_batch(batch)
+                return
+            if backend == "clickhouse":
+                if not self.cfg.clickhouse_url:
+                    return
+                self._push_clickhouse_batch(batch)
+                return
             if not self.cfg.loki_url:
                 # No Loki URL configured (e.g., dry-run or metrics-only mode)
                 return
@@ -985,6 +1161,102 @@ class LokiShipper:
             headers["X-Scope-OrgID"] = self.cfg.loki_tenant_id
         return headers
 
+    def _build_victorialogs_headers(self) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/stream+json",
+            "Content-Encoding": "gzip",
+        }
+        if self.cfg.victorialogs_bearer_token:
+            headers["Authorization"] = f"Bearer {self.cfg.victorialogs_bearer_token}"
+        elif self.cfg.victorialogs_username or self.cfg.victorialogs_password:
+            creds = f"{self.cfg.victorialogs_username}:{self.cfg.victorialogs_password}".encode()
+            headers["Authorization"] = f"Basic {base64.b64encode(creds).decode('ascii')}"
+        if self.cfg.victorialogs_account_id:
+            headers["AccountID"] = self.cfg.victorialogs_account_id
+        if self.cfg.victorialogs_project_id:
+            headers["ProjectID"] = self.cfg.victorialogs_project_id
+        return headers
+
+    def _build_clickhouse_headers(self, *, gzipped: bool = True) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/x-ndjson" if gzipped else "text/plain; charset=utf-8",
+        }
+        if gzipped:
+            headers["Content-Encoding"] = "gzip"
+        if self.cfg.clickhouse_username:
+            headers["X-ClickHouse-User"] = self.cfg.clickhouse_username
+        if self.cfg.clickhouse_password:
+            headers["X-ClickHouse-Key"] = self.cfg.clickhouse_password
+        return headers
+
+    def _record_push_status(self, backend: str, status_label: str) -> None:
+        self.metrics.backend_push_requests.labels(backend=backend, status=status_label).inc()
+        if backend == "loki":
+            self.metrics.loki_push_requests.labels(status=status_label).inc()
+
+    def _record_push_error(self, backend: str) -> None:
+        self.metrics.backend_push_errors.labels(backend=backend).inc()
+        if backend == "loki":
+            self.metrics.loki_push_errors.inc()
+
+    def _post_with_retries(
+        self,
+        *,
+        backend: str,
+        push_url: str,
+        body: bytes,
+        headers: dict[str, str],
+        timeout: float,
+        batch_len: int,
+        ssl_ctx: ssl.SSLContext,
+        count_metrics: bool = True,
+    ) -> bool:
+        attempts = max(0, int(self.cfg.max_retries)) + 1
+        for attempt in range(attempts):
+            try:
+                req = urllib.request.Request(push_url, data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
+                    status = resp.status
+                    resp.read()
+                    if 200 <= status < 300:
+                        if count_metrics:
+                            self._record_push_status(backend, "2xx")
+                        return True
+            except urllib.error.HTTPError as exc:
+                code = exc.code
+                if code == 429:
+                    if count_metrics:
+                        self._record_push_status(backend, "429")
+                elif 500 <= code < 600:
+                    if count_metrics:
+                        self._record_push_status(backend, "5xx")
+                else:
+                    if count_metrics:
+                        self._record_push_status(backend, "4xx")
+                        self._record_push_error(backend)
+                    if batch_len > 0:
+                        self.metrics.dropped_flows.inc(batch_len)
+                    LOGGER.error("%s rejected request with HTTP %d; dropping %d flows", backend, code, batch_len)
+                    return False
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+                LOGGER.warning("%s push attempt %d/%d failed: %s", backend, attempt + 1, attempts, exc)
+                if count_metrics:
+                    self._record_push_status(backend, "error")
+
+            if attempt + 1 < attempts:
+                backoff = min(
+                    self.cfg.max_backoff_seconds,
+                    self.cfg.initial_backoff_seconds * (2**attempt),
+                )
+                time.sleep(backoff)
+
+        if count_metrics:
+            self._record_push_error(backend)
+        if batch_len > 0:
+            self.metrics.dropped_flows.inc(batch_len)
+        LOGGER.error("Exhausted %d %s push attempts; dropped %d flows", attempts, backend, batch_len)
+        return False
+
     def _push_loki_batch(self, batch: list[tuple[int, dict[str, Any], str]]) -> None:
         grouped: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
         for ts_ns, rec, line in batch:
@@ -1008,46 +1280,180 @@ class LokiShipper:
         if self._ssl_ctx is None:
             self._ssl_ctx = _build_ssl_context(self.cfg.loki_tls_verify, self.cfg.loki_ca_file)
 
-        attempts = max(0, int(self.cfg.max_retries)) + 1
-        for attempt in range(attempts):
-            try:
-                req = urllib.request.Request(push_url, data=body, headers=headers, method="POST")
-                with urllib.request.urlopen(
-                    req,
-                    timeout=self.cfg.loki_timeout_seconds,
-                    context=self._ssl_ctx,
-                ) as resp:
-                    status = resp.status
-                    resp.read()
-                    if 200 <= status < 300:
-                        self.metrics.loki_push_requests.labels(status="2xx").inc()
-                        return
-            except urllib.error.HTTPError as exc:
-                code = exc.code
-                if code == 429:
-                    self.metrics.loki_push_requests.labels(status="429").inc()
-                elif 500 <= code < 600:
-                    self.metrics.loki_push_requests.labels(status="5xx").inc()
-                else:
-                    self.metrics.loki_push_requests.labels(status="4xx").inc()
-                    self.metrics.loki_push_errors.inc()
-                    self.metrics.dropped_flows.inc(len(batch))
-                    LOGGER.error("Loki rejected batch with HTTP %d; dropping %d flows", code, len(batch))
-                    return
-            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
-                LOGGER.warning("Loki push attempt %d/%d failed: %s", attempt + 1, attempts, exc)
-                self.metrics.loki_push_requests.labels(status="error").inc()
+        self._post_with_retries(
+            backend="loki",
+            push_url=push_url,
+            body=body,
+            headers=headers,
+            timeout=self.cfg.loki_timeout_seconds,
+            batch_len=len(batch),
+            ssl_ctx=self._ssl_ctx,
+        )
 
-            if attempt + 1 < attempts:
-                backoff = min(
-                    self.cfg.max_backoff_seconds,
-                    self.cfg.initial_backoff_seconds * (2**attempt),
-                )
-                time.sleep(backoff)
+    def _push_victorialogs_batch(self, batch: list[tuple[int, dict[str, Any], str]]) -> None:
+        lines: list[str] = []
+        for ts_ns, rec, _raw_line in batch:
+            src_host = str(rec.get("src_host", "") or rec.get("src_addr", ""))
+            dst_host = str(rec.get("dst_host", "") or rec.get("dst_addr", ""))
+            dst_port = int(rec.get("dst_port", 0) or 0)
+            proto = str(rec.get("proto", "") or "")
+            flow_bytes = int(rec.get("bytes", 0) or 0)
+            entry: dict[str, Any] = {
+                "_time": _format_rfc3339_ns(ts_ns),
+                "_msg": f"{src_host} -> {dst_host} :{dst_port} {proto} {flow_bytes}B",
+                "job": self.cfg.job,
+                "site": str(rec.get("site", self.cfg.site)),
+                "dir": str(rec.get("dir", "lan")),
+                "bytes": flow_bytes,
+                "packets": int(rec.get("packets", 0) or 0),
+                "src_addr": str(rec.get("src_addr", "")),
+                "dst_addr": str(rec.get("dst_addr", "")),
+                "src_host": src_host,
+                "dst_host": dst_host,
+                "proto": proto,
+                "src_port": int(rec.get("src_port", 0) or 0),
+                "dst_port": dst_port,
+            }
+            if rec.get("sampler_address"):
+                entry["sampler_address"] = str(rec["sampler_address"])
+            lines.append(json.dumps(entry, separators=(",", ":")))
 
-        self.metrics.loki_push_errors.inc()
-        self.metrics.dropped_flows.inc(len(batch))
-        LOGGER.error("Exhausted %d Loki push attempts; dropped %d flows", attempts, len(batch))
+        ndjson_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+        body = gzip.compress(ndjson_bytes)
+        push_url = (
+            f"{self.cfg.victorialogs_url.rstrip('/')}/insert/jsonline"
+            f"?_stream_fields=job,site,dir&_time_field=_time&_msg_field=_msg"
+        )
+        headers = self._build_victorialogs_headers()
+
+        if self._ssl_ctx is None:
+            self._ssl_ctx = _build_ssl_context(
+                self.cfg.victorialogs_tls_verify, self.cfg.victorialogs_ca_file
+            )
+
+        self._post_with_retries(
+            backend="victorialogs",
+            push_url=push_url,
+            body=body,
+            headers=headers,
+            timeout=self.cfg.victorialogs_timeout_seconds,
+            batch_len=len(batch),
+            ssl_ctx=self._ssl_ctx,
+        )
+
+    def _ensure_clickhouse_table(self, ssl_ctx: ssl.SSLContext) -> bool:
+        if self._ch_ddl_done or not self.cfg.clickhouse_auto_create_table:
+            return True
+        db = validate_sql_identifier(self.cfg.clickhouse_database, "clickhouse_database")
+        table = validate_sql_identifier(self.cfg.clickhouse_table, "clickhouse_table")
+        ttl_days = parse_ttl_days(self.cfg.clickhouse_ttl_days)
+        base_url = f"{self.cfg.clickhouse_url.rstrip('/')}/"
+        headers = self._build_clickhouse_headers(gzipped=False)
+
+        create_db_sql = f"CREATE DATABASE IF NOT EXISTS {db}".encode()
+        if not self._post_with_retries(
+            backend="clickhouse",
+            push_url=base_url,
+            body=create_db_sql,
+            headers=headers,
+            timeout=self.cfg.clickhouse_timeout_seconds,
+            batch_len=0,
+            ssl_ctx=ssl_ctx,
+            count_metrics=False,
+        ):
+            return False
+
+        create_table_sql = (
+            f"CREATE TABLE IF NOT EXISTS {db}.{table} ("
+            f"ts DateTime64(3, 'UTC'), "
+            f"job LowCardinality(String), "
+            f"site LowCardinality(String), "
+            f"dir LowCardinality(String), "
+            f"bytes UInt64, "
+            f"packets UInt64, "
+            f"src_addr String, "
+            f"dst_addr String, "
+            f"src_host String, "
+            f"dst_host String, "
+            f"proto LowCardinality(String), "
+            f"src_port UInt16, "
+            f"dst_port UInt16, "
+            f"sampler_address String DEFAULT ''"
+            f") ENGINE = MergeTree() "
+            f"PARTITION BY toYYYYMMDD(ts) "
+            f"ORDER BY (job, site, dir, ts, src_addr, dst_addr) "
+            f"TTL toDateTime(ts) + INTERVAL {ttl_days} DAY"
+        ).encode()
+        if not self._post_with_retries(
+            backend="clickhouse",
+            push_url=base_url,
+            body=create_table_sql,
+            headers=headers,
+            timeout=self.cfg.clickhouse_timeout_seconds,
+            batch_len=0,
+            ssl_ctx=ssl_ctx,
+            count_metrics=False,
+        ):
+            return False
+
+        self._ch_ddl_done = True
+        return True
+
+    def _push_clickhouse_batch(self, batch: list[tuple[int, dict[str, Any], str]]) -> None:
+        if self._ssl_ctx is None:
+            self._ssl_ctx = _build_ssl_context(
+                self.cfg.clickhouse_tls_verify, self.cfg.clickhouse_ca_file
+            )
+
+        if not self._ensure_clickhouse_table(self._ssl_ctx):
+            self._record_push_status("clickhouse", "error")
+            self._record_push_error("clickhouse")
+            self.metrics.dropped_flows.inc(len(batch))
+            return
+
+        db = validate_sql_identifier(self.cfg.clickhouse_database, "clickhouse_database")
+        table = validate_sql_identifier(self.cfg.clickhouse_table, "clickhouse_table")
+
+        lines: list[str] = []
+        for ts_ns, rec, _raw_line in batch:
+            src_port = min(65535, max(0, int(rec.get("src_port", 0) or 0)))
+            dst_port = min(65535, max(0, int(rec.get("dst_port", 0) or 0)))
+            row = {
+                "ts": _format_ch_dt64_ms(ts_ns),
+                "job": self.cfg.job,
+                "site": str(rec.get("site", self.cfg.site)),
+                "dir": str(rec.get("dir", "lan")),
+                "bytes": max(0, int(rec.get("bytes", 0) or 0)),
+                "packets": max(0, int(rec.get("packets", 0) or 0)),
+                "src_addr": str(rec.get("src_addr", "")),
+                "dst_addr": str(rec.get("dst_addr", "")),
+                "src_host": str(rec.get("src_host", "")),
+                "dst_host": str(rec.get("dst_host", "")),
+                "proto": str(rec.get("proto", "")),
+                "src_port": src_port,
+                "dst_port": dst_port,
+                "sampler_address": str(rec.get("sampler_address", "")),
+            }
+            lines.append(json.dumps(row, separators=(",", ":")))
+
+        ndjson_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+        body = gzip.compress(ndjson_bytes)
+        query_str = urllib.parse.urlencode({"query": f"INSERT INTO {db}.{table} FORMAT JSONEachRow"})
+        push_url = f"{self.cfg.clickhouse_url.rstrip('/')}/?{query_str}"
+        headers = self._build_clickhouse_headers(gzipped=True)
+
+        self._post_with_retries(
+            backend="clickhouse",
+            push_url=push_url,
+            body=body,
+            headers=headers,
+            timeout=self.cfg.clickhouse_timeout_seconds,
+            batch_len=len(batch),
+            ssl_ctx=self._ssl_ctx,
+        )
+
+
+FlowShipper = LokiShipper
 
 
 class EnricherPipeline:

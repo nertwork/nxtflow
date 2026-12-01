@@ -1,0 +1,46 @@
+# Standalone deployment with VictoriaLogs storage backend (bundled VictoriaLogs, Prometheus, Grafana, Collector, Enricher, and MCP)
+tags:
+  standalone: true
+
+storage:
+  backend: "victorialogs"
+
+bundled:
+  loki:
+    enabled: false
+  victorialogs:
+    enabled: true
+
+collector:
+  site: "lab"
+  job: "nxtflow"
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Local
+
+enricher:
+  classification:
+    localCidrs:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+    wanIps:
+      - "198.51.100.1"
+  resolution:
+    staticHosts:
+      "192.168.1.1": "core-router"
+      "192.168.1.10": "nas-storage"
+
+victorialogs:
+  retentionPeriod: "7d"
+  persistence:
+    enabled: true
+    size: 10Gi
+
+grafana:
+  plugins:
+    - volkovlabs-echarts-panel
+    - victoriametrics-logs-datasource
+
+mcp:
+  enabled: true

@@ -1,0 +1,74 @@
+{{- if include "nxtflow.clickhouseBundled" . }}
+{{- include "nxtflow.validateConfig" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "nxtflow.bundledClickhouseService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nxtflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+spec:
+  serviceName: {{ include "nxtflow.bundledClickhouseService" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "nxtflow.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: clickhouse
+  template:
+    metadata:
+      labels:
+        {{- include "nxtflow.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: clickhouse
+    spec:
+      containers:
+        - name: clickhouse
+          image: "{{ .Values.clickhouse.image.repository }}:{{ .Values.clickhouse.image.tag }}"
+          imagePullPolicy: {{ .Values.clickhouse.image.pullPolicy }}
+          env:
+            - name: CLICKHOUSE_DB
+              value: {{ include "nxtflow.clickhouseDatabase" . | quote }}
+            - name: CLICKHOUSE_USER
+              value: {{ include "nxtflow.clickhouseUsername" . | quote }}
+            - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
+              value: "1"
+            {{- if .Values.clickhouse.password }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.clickhouseAuthSecretName" . }}
+                  key: password
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ int .Values.clickhouse.service.httpPort }}
+              protocol: TCP
+            - name: native
+              containerPort: {{ int .Values.clickhouse.service.nativePort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.clickhouse.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "nxtflow.bundledClickhouseService" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}

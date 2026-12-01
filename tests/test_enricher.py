@@ -495,6 +495,8 @@ def test_http_ingest_loki_push_retry_and_metrics() -> None:
                 "nxtflow_bytes_total",
                 "nxtflow_loki_push_requests_total",
                 "nxtflow_loki_push_errors_total",
+                "nxtflow_backend_push_requests_total",
+                "nxtflow_backend_push_errors_total",
                 "nxtflow_dropped_flows_total",
                 "nxtflow_rdns_cache_hits_total",
                 "nxtflow_rdns_cache_misses_total",
@@ -503,6 +505,8 @@ def test_http_ingest_loki_push_retry_and_metrics() -> None:
                 "nxtflow_netbox_sync_errors_total",
             ):
                 assert expected in metrics_body, f"Missing metric {expected}"
+            assert 'nxtflow_backend_push_requests_total{backend="loki",status="2xx"}' in metrics_body
+            assert 'nxtflow_backend_push_errors_total{backend="loki"} 1.0' in metrics_body
         finally:
             pipeline.stop()
     finally:

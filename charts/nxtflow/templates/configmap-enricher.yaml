@@ -62,6 +62,7 @@ data:
       timeoutSeconds: {{ .Values.enricher.netbox.timeoutSeconds }}
       stripDomain: {{ .Values.enricher.netbox.stripDomain }}
     shipper:
+      backend: {{ include "nxtflow.storageBackend" . | quote }}
       mode: {{ .Values.enricher.shipper.mode | quote }}
       loki:
         url: {{ include "nxtflow.lokiUrl" . | quote }}
@@ -75,6 +76,35 @@ data:
         maxRetries: {{ .Values.enricher.shipper.loki.maxRetries | int64 }}
         initialBackoffSeconds: {{ .Values.enricher.shipper.loki.initialBackoffSeconds }}
         maxBackoffSeconds: {{ .Values.enricher.shipper.loki.maxBackoffSeconds }}
+      victorialogs:
+        url: {{ include "nxtflow.victorialogsUrl" . | quote }}
+        accountId: {{ (.Values.externalVictoriaLogs).accountId | default "" | quote }}
+        projectId: {{ (.Values.externalVictoriaLogs).projectId | default "" | quote }}
+        tlsVerify: {{ not (((.Values.externalVictoriaLogs).tls).insecureSkipVerify) }}
+        caFile: {{ include "nxtflow.externalVictoriaLogsCaFile" . | quote }}
+        timeoutSeconds: {{ .Values.enricher.shipper.victorialogs.timeoutSeconds }}
+        batchMaxEntries: {{ .Values.enricher.shipper.victorialogs.batchMaxEntries | int64 }}
+        batchMaxWaitSeconds: {{ .Values.enricher.shipper.victorialogs.batchMaxWaitSeconds }}
+        ringBufferMaxFlows: {{ .Values.enricher.shipper.victorialogs.ringBufferMaxFlows | int64 }}
+        maxRetries: {{ .Values.enricher.shipper.victorialogs.maxRetries | int64 }}
+        initialBackoffSeconds: {{ .Values.enricher.shipper.victorialogs.initialBackoffSeconds }}
+        maxBackoffSeconds: {{ .Values.enricher.shipper.victorialogs.maxBackoffSeconds }}
+      clickhouse:
+        url: {{ include "nxtflow.clickhouseUrl" . | quote }}
+        database: {{ include "nxtflow.clickhouseDatabase" . | quote }}
+        table: {{ include "nxtflow.clickhouseTable" . | quote }}
+        username: {{ include "nxtflow.clickhouseUsername" . | quote }}
+        ttlDays: {{ include "nxtflow.clickhouseTtlDays" . | int64 }}
+        autoCreateTable: {{ include "nxtflow.clickhouseAutoCreateTable" . }}
+        tlsVerify: {{ not (((.Values.externalClickHouse).tls).insecureSkipVerify) }}
+        caFile: {{ include "nxtflow.externalClickHouseCaFile" . | quote }}
+        timeoutSeconds: {{ .Values.enricher.shipper.clickhouse.timeoutSeconds }}
+        batchMaxEntries: {{ .Values.enricher.shipper.clickhouse.batchMaxEntries | int64 }}
+        batchMaxWaitSeconds: {{ .Values.enricher.shipper.clickhouse.batchMaxWaitSeconds }}
+        ringBufferMaxFlows: {{ .Values.enricher.shipper.clickhouse.ringBufferMaxFlows | int64 }}
+        maxRetries: {{ .Values.enricher.shipper.clickhouse.maxRetries | int64 }}
+        initialBackoffSeconds: {{ .Values.enricher.shipper.clickhouse.initialBackoffSeconds }}
+        maxBackoffSeconds: {{ .Values.enricher.shipper.clickhouse.maxBackoffSeconds }}
       file:
         path: {{ .Values.enricher.shipper.file.path | quote }}
         truncateAtBytes: {{ .Values.enricher.shipper.file.truncateAtBytes | int64 }}

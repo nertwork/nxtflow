@@ -1,5 +1,8 @@
 {{- if include "nxtflow.grafanaBundled" . }}
+{{- $backend := include "nxtflow.storageBackend" . }}
 {{- $lokiBundled := include "nxtflow.lokiBundled" . }}
+{{- $vlBundled := include "nxtflow.victorialogsBundled" . }}
+{{- $chBundled := include "nxtflow.clickhouseBundled" . }}
 {{- $promBundled := include "nxtflow.prometheusBundled" . }}
 apiVersion: v1
 kind: ConfigMap
@@ -13,6 +16,7 @@ data:
   nxtflow-datasources.yaml: |
     apiVersion: 1
     datasources:
+      {{- if eq $backend "loki" }}
       - name: Loki
         type: loki
         uid: loki
@@ -56,6 +60,83 @@ data:
         {{- if and (not $lokiBundled) .Values.externalLoki.auth.existingSecret }}
         # externalLoki.auth.existingSecret is mounted on collector and mcp; configure Grafana secret env vars if Loki requires auth.
         {{- end }}
+      {{- else if eq $backend "victorialogs" }}
+      - name: VictoriaLogs
+        type: victoriametrics-logs-datasource
+        uid: victorialogs
+        access: proxy
+        url: {{ include "nxtflow.victorialogsUrl" . }}
+        isDefault: false
+        editable: true
+        {{- if and (not $vlBundled) (empty ((.Values.externalVictoriaLogs).auth).existingSecret) ((.Values.externalVictoriaLogs).auth).username }}
+        basicAuth: true
+        basicAuthUser: {{ .Values.externalVictoriaLogs.auth.username | quote }}
+        {{- end }}
+        jsonData:
+          maxLines: 1000
+          {{- if not $vlBundled }}
+          {{- if ((.Values.externalVictoriaLogs).tls).insecureSkipVerify }}
+          tlsSkipVerify: true
+          {{- end }}
+          {{- if or (.Values.externalVictoriaLogs).accountId (.Values.externalVictoriaLogs).projectId }}
+          multitenancyHeaders:
+            {{- if .Values.externalVictoriaLogs.accountId }}
+            AccountID: {{ .Values.externalVictoriaLogs.accountId | quote }}
+            {{- end }}
+            {{- if .Values.externalVictoriaLogs.projectId }}
+            ProjectID: {{ .Values.externalVictoriaLogs.projectId | quote }}
+            {{- end }}
+          {{- end }}
+          {{- if and (empty ((.Values.externalVictoriaLogs).auth).existingSecret) ((.Values.externalVictoriaLogs).auth).bearerToken }}
+          httpHeaderName1: Authorization
+          {{- end }}
+          {{- end }}
+        {{- if and (not $vlBundled) (empty ((.Values.externalVictoriaLogs).auth).existingSecret) (or ((.Values.externalVictoriaLogs).auth).password ((.Values.externalVictoriaLogs).auth).bearerToken) }}
+        secureJsonData:
+          {{- if .Values.externalVictoriaLogs.auth.bearerToken }}
+          httpHeaderValue1: {{ printf "Bearer %s" .Values.externalVictoriaLogs.auth.bearerToken | quote }}
+          {{- end }}
+          {{- if .Values.externalVictoriaLogs.auth.password }}
+          basicAuthPassword: {{ .Values.externalVictoriaLogs.auth.password | quote }}
+          {{- end }}
+        {{- end }}
+      {{- else if eq $backend "clickhouse" }}
+      {{- $chUrl := include "nxtflow.clickhouseUrl" . }}
+      {{- $parsed := urlParse $chUrl }}
+      {{- $hostParts := splitList ":" $parsed.host }}
+      {{- $chHost := first $hostParts }}
+      {{- $isHttps := eq $parsed.scheme "https" }}
+      {{- $chPort := ternary 8443 8123 $isHttps }}
+      {{- if gt (len $hostParts) 1 }}
+      {{- $chPort = int (last $hostParts) }}
+      {{- end }}
+      - name: ClickHouse
+        type: grafana-clickhouse-datasource
+        uid: clickhouse
+        access: proxy
+        isDefault: false
+        editable: true
+        jsonData:
+          host: {{ $chHost | quote }}
+          port: {{ $chPort }}
+          protocol: http
+          secure: {{ $isHttps }}
+          defaultDatabase: {{ include "nxtflow.clickhouseDatabase" . | quote }}
+          username: {{ include "nxtflow.clickhouseUsername" . | quote }}
+          {{- if and (not $chBundled) (((.Values.externalClickHouse).tls).insecureSkipVerify) }}
+          tlsSkipVerify: true
+          {{- end }}
+        {{- $chPass := "" }}
+        {{- if $chBundled }}
+        {{- $chPass = (.Values.clickhouse).password | default "" }}
+        {{- else if empty ((.Values.externalClickHouse).auth).existingSecret }}
+        {{- $chPass = ((.Values.externalClickHouse).auth).password | default "" }}
+        {{- end }}
+        {{- if $chPass }}
+        secureJsonData:
+          password: {{ $chPass | quote }}
+        {{- end }}
+      {{- end }}
       {{- if $promBundled }}
       - name: Prometheus
         type: prometheus

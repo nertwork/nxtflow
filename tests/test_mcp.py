@@ -201,3 +201,30 @@ def test_mcp_port_and_env_validation(monkeypatch) -> None:
     assert parse_args([]).host == "127.0.0.1"
     monkeypatch.setenv("NXTFLOW_MCP_HOST", " 0.0.0.0 ")
     assert parse_args([]).host == "0.0.0.0"
+
+
+def test_mcp_routes_victorialogs_and_clickhouse_backends() -> None:
+    from nxtflow.clickhouse import ClickHouseError
+    from nxtflow.victorialogs import VictoriaLogsError
+
+    for backend, err_cls in (("victorialogs", VictoriaLogsError), ("clickhouse", ClickHouseError)):
+        mock_client = MagicMock()
+        mock_client.get_status_data.return_value = {"backend": backend, "active_streams": 2, "expected_streams": 2}
+        mcp = create_server(config=NxtflowConfig(backend=backend))
+
+        app = mcp.streamable_http_app()
+        client = TestClient(app)
+        health = client.get("/healthz")
+        assert health.status_code == 200
+        assert health.json()["backend"] == backend
+
+        async def call_status(server: object = mcp) -> dict:
+            res = await server.call_tool("nxtflow_status", {"range_str": "5m"})  # type: ignore[attr-defined]
+            blocks = res[0] if isinstance(res, tuple) else res
+            return json.loads(blocks[0].text)
+
+        with patch("nxtflow.mcp_server.create_backend_client", return_value=mock_client):
+            assert asyncio.run(call_status())["backend"] == backend
+            mock_client.get_status_data.side_effect = err_cls(f"{backend} unreachable")
+            err = asyncio.run(call_status())
+            assert f"{backend} unreachable" in err["error"]

@@ -57,6 +57,17 @@ spec:
           annotations:
             summary: "nxtflow enricher failing to push batches to Loki"
             description: "nxtflow_loki_push_errors_total is increasing over the last 5m."
+        - alert: NxtflowBackendPushErrors
+          expr: sum by (backend) (rate(nxtflow_backend_push_errors_total[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            {{- if .Values.monitoring.prometheusRule.clusterLabel }}
+            cluster: {{ .Values.monitoring.prometheusRule.clusterLabel | quote }}
+            {{- end }}
+          annotations:
+            summary: "nxtflow enricher failing to push batches to {{ "{{ $labels.backend }}" }}"
+            description: "nxtflow_backend_push_errors_total is increasing over the last 5m for backend {{ "{{ $labels.backend }}" }}."
         - alert: NxtflowDroppedFlows
           expr: sum(rate(nxtflow_dropped_flows_total[5m])) > 0
           for: 5m

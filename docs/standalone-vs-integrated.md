@@ -1,31 +1,41 @@
 # Standalone vs. Integrated Deployment Modes
 
-The `charts/nxtflow` Helm chart supports three deployment topologies controlled by `tags.standalone` and `externalLoki.url`.
+The `charts/nxtflow` Helm chart supports three deployment topologies controlled by `tags.standalone`, `storage.backend` (`loki`, `victorialogs`, or `clickhouse`), and external backend URLs.
 
 ## Mode Comparison
 
 | Feature | Standalone (`tags.standalone=true`) | Integrated (`tags.standalone=false`) | Collector-Only (`tags.standalone=false`) |
 |---|---|---|---|
 | `goflow2` + `nxtflow-enricher` | Deployed | Deployed | Deployed |
-| Bundled Loki (SingleBinary) | Deployed | Disabled | Disabled |
+| Bundled Storage (`loki` / `victorialogs` / `clickhouse`) | Deployed per `storage.backend` | Disabled (uses `external*`) | Disabled (uses `external*`) |
 | Bundled Prometheus | Deployed (server only) | Disabled | Disabled |
-| Bundled Grafana + Dashboard | Deployed (`volkovlabs-echarts-panel`) | Disabled | Disabled |
+| Bundled Grafana + Dashboard | Deployed (`volkovlabs-echarts-panel` + backend plugin) | Disabled | Disabled |
 | `ServiceMonitor` & `PrometheusRule` | Optional | Enabled (`monitoring.*.enabled=true`) | Disabled |
 | Grafana Dashboard ConfigMap | Auto-provisioned | Enabled (`grafana.dashboardConfigMap.enabled=true`) | Disabled |
 | `nxtflow-mcp` Server | Enabled | Enabled | Disabled |
-| Example Values File | `examples/values-standalone.yaml` | `examples/values-integrated.yaml` | `examples/values-collector-only.yaml` |
+| Example Values Files | `values-standalone.yaml`, `values-victorialogs.yaml`, `values-clickhouse.yaml` | `examples/values-integrated.yaml` | `examples/values-collector-only.yaml` |
+
+## Storage Backend Comparison
+
+| Backend | `storage.backend` | Bundled Helm Option | External Helm Config | Example Values |
+|---|---|---|---|---|
+| **Loki** (default) | `loki` | `bundled.loki.enabled` / `tags.standalone=true` | `externalLoki.url` | `examples/values-standalone.yaml` |
+| **VictoriaLogs** | `victorialogs` | `bundled.victorialogs.enabled` | `externalVictoriaLogs.url` | `examples/values-victorialogs.yaml` |
+| **ClickHouse** | `clickhouse` | `bundled.clickhouse.enabled` | `externalClickHouse.url` | `examples/values-clickhouse.yaml` |
 
 ## 0. Docker Compose (Single-Host / Homelab)
 
-For single-host Docker setups without Kubernetes, use the root `docker-compose.yml` and `.env.example` — see the full **[Docker Compose Deployment Guide](docker-compose.md)** for the complete `.env` reference, router switching, and troubleshooting:
+For single-host Docker setups without Kubernetes, use the root `docker-compose.yml` and `.env.example` — see the full **[Docker Compose Deployment Guide](docker-compose.md)** for the complete `.env` reference, backend switching, and troubleshooting:
 
 ```bash
 cp .env.example .env
-./scripts/up.sh --demo
+./scripts/up.sh --demo                              # Loki (default)
+./scripts/up.sh --backend victorialogs --demo       # VictoriaLogs
+./scripts/up.sh --backend clickhouse --demo         # ClickHouse
 ./scripts/verify-stack.sh
 ```
 
-All host ports (`NXTFLOW_GRAFANA_PORT`, `NXTFLOW_LOKI_PORT`, `NXTFLOW_NETFLOW_PORT`, `NXTFLOW_SFLOW_PORT`, `NXTFLOW_PROMETHEUS_PORT`, `NXTFLOW_MCP_PORT`), `NXTFLOW_SITE`, `NXTFLOW_LOKI_RETENTION`, and Grafana admin credentials are configured in `.env`. Grafana automatically provisions the `Loki` and `Prometheus` datasources alongside `nxtflow-overview.json`.
+All host ports, `NXTFLOW_BACKEND`, `NXTFLOW_SITE`, retention/TTL settings, and Grafana admin credentials are configured in `.env`. Grafana automatically provisions the active backend datasource (`Loki`, `VictoriaLogs`, or `ClickHouse`) + `Prometheus` alongside the matching `nxtflow-overview` dashboard.
 
 ## 1. Standalone Mode
 

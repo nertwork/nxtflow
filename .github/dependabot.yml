@@ -23,3 +23,10 @@ updates:
       interval: "weekly"
     labels:
       - "containers"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "containers"

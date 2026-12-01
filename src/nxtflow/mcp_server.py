@@ -11,8 +11,9 @@ from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from nxtflow.backends import BackendError, TelemetryBackend, create_backend_client
 from nxtflow.config import NxtflowConfig, clamp_limit, load_config, validate_dir, validate_range
-from nxtflow.loki import LokiClient, LokiError
+from nxtflow.loki import LokiClient, LokiError  # noqa: F401 - exported for compatibility
 
 
 def create_server(
@@ -25,20 +26,22 @@ def create_server(
     mcp = FastMCP("nxtflow", host=host, port=port, stateless_http=stateless_http)
     cfg = config or load_config()
 
-    def _client() -> LokiClient:
-        return LokiClient(cfg)
+    def _client() -> TelemetryBackend:
+        if cfg.backend == "loki":
+            return LokiClient(cfg)
+        return create_backend_client(cfg)
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "service": "nxtflow-mcp"})
+        return JSONResponse({"status": "ok", "service": "nxtflow-mcp", "backend": cfg.backend})
 
     @mcp.tool()
     def nxtflow_status(range_str: str = "5m") -> str:
-        """Check Loki collector stream registration and recent ingested bytes per site and direction."""
+        """Check telemetry backend collector stream registration and recent ingested bytes per site and direction."""
         try:
             valid_range = validate_range(range_str)
             return json.dumps(_client().get_status_data(range_str=valid_range), indent=2)
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -55,7 +58,7 @@ def create_server(
                 _client().get_summary_data(range_str=valid_range, dir_val=valid_dir, site_val=site),
                 indent=2,
             )
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -80,7 +83,7 @@ def create_server(
                 ),
                 indent=2,
             )
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -105,7 +108,7 @@ def create_server(
                 ),
                 indent=2,
             )
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -129,7 +132,7 @@ def create_server(
                 ),
                 indent=2,
             )
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -153,7 +156,7 @@ def create_server(
                 ),
                 indent=2,
             )
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -167,7 +170,7 @@ def create_server(
             valid_range = validate_range(range_str)
             data = _client().get_host_data(name=host, range_str=valid_range, site_val=site)
             return json.dumps(data or {"host": host, "flows": 0}, indent=2)
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -185,7 +188,7 @@ def create_server(
                 _client().get_sessions_data(name=host, range_str=valid_range, site_val=site, limit=bounded_limit),
                 indent=2,
             )
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -206,7 +209,7 @@ def create_server(
                 site_val=site,
             )
             return json.dumps({"term": term, "total_sampled": total, "flows": rows}, indent=2)
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     @mcp.tool()
@@ -218,7 +221,7 @@ def create_server(
         try:
             valid_range = validate_range(range_str)
             return json.dumps(_client().get_directory_data(range_str=valid_range, site_val=site), indent=2)
-        except (ValueError, TypeError, LokiError, OSError) as exc:
+        except (ValueError, TypeError, BackendError, OSError) as exc:
             return json.dumps({"error": str(exc)}, indent=2)
 
     return mcp

@@ -4,16 +4,16 @@
 
 # nxtflow Documentation
 
-Welcome to **`nxtflow`** — an open-source, AI-ready NetFlow v5/v9, IPFIX, and sFlow telemetry platform designed for Docker Compose, Kubernetes, Grafana Loki, Prometheus, and AI coding assistants.
+Welcome to **`nxtflow`** — an open-source, AI-ready NetFlow v5/v9, IPFIX, and sFlow telemetry platform designed for Docker Compose, Kubernetes, Grafana Loki, VictoriaLogs, ClickHouse, Prometheus, and AI coding assistants.
 
 ## Fastest — 60s Setup (Docker Compose)
 
-Launch the full standalone stack (**GoFlow2 + `nxtflow-enricher` + Loki + Prometheus + Grafana + `nxtflow-mcp`**) in three commands:
+Launch the full standalone stack (**GoFlow2 + `nxtflow-enricher` + Loki/VictoriaLogs/ClickHouse + Prometheus + Grafana + `nxtflow-mcp`**) in three commands:
 
 ```bash
 cp .env.example .env
-./scripts/up.sh --demo
-./scripts/verify-stack.sh
+./scripts/up.sh --demo                     # or: --backend victorialogs / --backend clickhouse
+./scripts/verify-stack.sh                  # or: --backend victorialogs / --backend clickhouse
 ```
 
 Open **`http://localhost:3000/d/nxtflow-overview`** (`admin` / `nxtflow`) — datasources and the 18-panel dashboard are provisioned automatically.
@@ -45,17 +45,23 @@ Open **`http://localhost:3000/d/nxtflow-overview`** (`admin` / `nxtflow`) — da
 
 ## Why `nxtflow`?
 
-Traditional NetFlow stacks either rely on heavy proprietary appliances or explode Loki/Prometheus cardinality when storing per-flow IP pairs as stream labels. **`nxtflow`** keeps storage fast and predictable by bounding Loki stream labels to `{job, site, dir}` while storing rich 11-field JSON records ready for instant LogQL aggregation, Grafana visualization, and MCP tool queries.
+Traditional NetFlow stacks either rely on heavy proprietary appliances or explode Loki/Prometheus cardinality when storing per-flow IP pairs as stream labels. **`nxtflow`** keeps storage fast and predictable across **three supported backends**:
+
+| Backend | Default Port | Query Engine | Strengths |
+|---|---|---|---|
+| **Grafana Loki** (default) | `:3100` | LogQL (`{job, site, dir}`) | Bounded-cardinality streams, zero-friction with existing Loki stacks |
+| **VictoriaLogs** | `:9428` | LogsQL | High-cardinality IPs/ports with tiny memory & disk footprint |
+| **ClickHouse** | `:8123` | SQL (`MergeTree`) | High-throughput columnar analytics & long retention |
 
 ## Feature Matrix
 
 | Component | Purpose | Interfaces |
 |---|---|---|
 | `netsampler/goflow2:v2.2.7` | Multi-protocol UDP flow collector (NetFlow v5/v9, IPFIX, sFlow v5) | UDP `:2055`, `:6343`; `-transport=file` JSONL |
-| `nxtflow-enricher` | Sampling scaler, `up`/`down`/`lan` classifier, 7-tier host resolver, gzip Loki shipper | `:8081` (`/ingest`, `/healthz`, `/readyz`), `:9090` (`/metrics`) |
-| `docker-compose.yml` | Turnkey standalone Docker Compose stack (GoFlow2, Enricher, Loki, Prometheus, Grafana, MCP) | `.env.example`, `./scripts/up.sh`, `--profile demo` |
-| `charts/nxtflow` | Dual-mode Helm chart (`standalone`, `integrated`, `collector-only`) | Helm v4, OCI `ghcr.io/nertwork/charts/nxtflow` |
-| `nxtflow-overview.json` | 18-panel multi-site Grafana dashboard with dynamic `site` discovery & Sankey | Grafana 10–13 (`volkovlabs-echarts-panel` or `netsage-sankey-panel`) |
+| `nxtflow-enricher` | Sampling scaler, `up`/`down`/`lan` classifier, 7-tier host resolver, multi-backend shipper | `:8081` (`/ingest`, `/healthz`, `/readyz`), `:9090` (`/metrics`) |
+| `docker-compose.yml` | Turnkey Docker Compose stack (GoFlow2, Enricher, Loki/VictoriaLogs/ClickHouse, Prometheus, Grafana, MCP) | `.env.example`, `./scripts/up.sh --backend ...`, `--profile demo` |
+| `charts/nxtflow` | Multi-backend Helm chart (`standalone`, `integrated`, `collector-only`) | Helm v4, OCI `ghcr.io/nertwork/charts/nxtflow` |
+| `nxtflow-overview*.json` | 18-panel multi-site Grafana dashboards for Loki, VictoriaLogs, and ClickHouse | Grafana 10–13 (`volkovlabs-echarts-panel` + backend plugins) |
 | `nxtflow` CLI | Fast terminal traffic inspection with table and `--json` output | 11 subcommands (`status`, `summary`, `top-talkers`, `host`, `sessions`, ...) |
 | `nxtflow-mcp` | Read-only FastMCP server (`stdio` and `streamable-http`) | 10 bounded tools + `/healthz` |
 | `skills/nxtflow/SKILL.md` | AgentSkills.io portable skill for Gemini, Claude, OpenCode, and Codex | `<150`-token workflow |

@@ -8,7 +8,7 @@ services:
       - /bin/sh
       - -c
       - |
-        mkdir -p /var/log/goflow2 /loki/chunks /loki/rules /loki/compactor /prometheus /var/lib/grafana/dashboards
+        mkdir -p /var/log/goflow2 /loki/chunks /loki/rules /loki/compactor /prometheus /var/lib/grafana/dashboards /var/lib/grafana/provisioning/datasources /var/lib/grafana/provisioning/dashboards
         chown -R 100:65533 /var/log/goflow2
         chmod 0775 /var/log/goflow2
         chown -R 10001:10001 /loki
@@ -38,6 +38,49 @@ services:
       - loki-data:/loki
     ports:
       - "${NXTFLOW_BIND_IP:-0.0.0.0}:${NXTFLOW_LOKI_PORT:-3100}:3100"
+    networks:
+      - nxtflow
+
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.24.0-victorialogs
+    profiles: ["victorialogs"]
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/victoria-logs-data
+      - -retentionPeriod=${NXTFLOW_VICTORIALOGS_RETENTION:-7d}
+      - -httpListenAddr=:9428
+    volumes:
+      - victorialogs-data:/victoria-logs-data
+    ports:
+      - "${NXTFLOW_BIND_IP:-0.0.0.0}:${NXTFLOW_VICTORIALOGS_PORT:-9428}:9428"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9428/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - nxtflow
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine
+    profiles: ["clickhouse"]
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}
+      CLICKHOUSE_USER: ${NXTFLOW_CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${NXTFLOW_CLICKHOUSE_PASSWORD:-nxtflow}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ports:
+      - "${NXTFLOW_BIND_IP:-0.0.0.0}:${NXTFLOW_CLICKHOUSE_PORT:-8123}:8123"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     networks:
       - nxtflow
 
@@ -100,15 +143,30 @@ services:
         condition: service_completed_successfully
       loki:
         condition: service_started
+        required: false
+      victorialogs:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
     command:
       - "--config"
       - "/etc/nxtflow/enricher.yaml"
     environment:
       NXTFLOW_CONFIG_FILE: /etc/nxtflow/enricher.yaml
+      NXTFLOW_BACKEND: ${NXTFLOW_BACKEND:-loki}
       NXTFLOW_SITE: ${NXTFLOW_SITE:-default}
       NXTFLOW_JOB: ${NXTFLOW_JOB:-nxtflow}
       NXTFLOW_LOG_LEVEL: ${NXTFLOW_LOG_LEVEL:-INFO}
       NXTFLOW_LOKI_URL: http://loki:3100
+      NXTFLOW_VICTORIALOGS_URL: ${NXTFLOW_VICTORIALOGS_URL:-http://victorialogs:9428}
+      NXTFLOW_CLICKHOUSE_URL: ${NXTFLOW_CLICKHOUSE_URL:-http://clickhouse:8123}
+      NXTFLOW_CLICKHOUSE_DATABASE: ${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}
+      NXTFLOW_CLICKHOUSE_TABLE: ${NXTFLOW_CLICKHOUSE_TABLE:-flows}
+      NXTFLOW_CLICKHOUSE_USER: ${NXTFLOW_CLICKHOUSE_USER:-default}
+      NXTFLOW_CLICKHOUSE_PASSWORD: ${NXTFLOW_CLICKHOUSE_PASSWORD:-nxtflow}
+      NXTFLOW_CLICKHOUSE_TTL_DAYS: ${NXTFLOW_CLICKHOUSE_TTL_DAYS:-7}
       NXTFLOW_NETBOX_ENABLED: ${NXTFLOW_NETBOX_ENABLED:-false}
       NXTFLOW_NETBOX_URL: ${NXTFLOW_NETBOX_URL:-}
       NXTFLOW_NETBOX_TOKEN: ${NXTFLOW_NETBOX_TOKEN:-}
@@ -136,6 +194,13 @@ services:
         condition: service_completed_successfully
       loki:
         condition: service_started
+        required: false
+      victorialogs:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
       prometheus:
         condition: service_healthy
     entrypoint: ["/bin/sh", "/etc/grafana/nxtflow-entrypoint.sh"]
@@ -147,13 +212,21 @@ services:
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_INSTALL_PLUGINS: volkovlabs-echarts-panel
+      GF_PATHS_PROVISIONING: /var/lib/grafana/provisioning
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/nxtflow-overview.json
+      NXTFLOW_BACKEND: ${NXTFLOW_BACKEND:-loki}
       NXTFLOW_JOB: ${NXTFLOW_JOB:-nxtflow}
+      NXTFLOW_VICTORIALOGS_URL: ${NXTFLOW_VICTORIALOGS_URL:-http://victorialogs:9428}
+      NXTFLOW_CLICKHOUSE_URL: ${NXTFLOW_CLICKHOUSE_URL:-http://clickhouse:8123}
+      NXTFLOW_CLICKHOUSE_DATABASE: ${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}
+      NXTFLOW_CLICKHOUSE_TABLE: ${NXTFLOW_CLICKHOUSE_TABLE:-flows}
+      NXTFLOW_CLICKHOUSE_USER: ${NXTFLOW_CLICKHOUSE_USER:-default}
+      NXTFLOW_CLICKHOUSE_PASSWORD: ${NXTFLOW_CLICKHOUSE_PASSWORD:-nxtflow}
     volumes:
-      - ./docker/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
-      - ./docker/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning-src:ro
+      - ./docker/grafana/datasources:/etc/grafana/datasources-src:ro
       - ./docker/grafana/entrypoint.sh:/etc/grafana/nxtflow-entrypoint.sh:ro
-      - ./charts/nxtflow/files/dashboards/nxtflow-overview.json:/etc/grafana/dashboards-src/nxtflow-overview.json:ro
+      - ./charts/nxtflow/files/dashboards:/etc/grafana/dashboards-src:ro
       - grafana-data:/var/lib/grafana
     ports:
       - "${NXTFLOW_BIND_IP:-0.0.0.0}:${NXTFLOW_GRAFANA_PORT:-3000}:${NXTFLOW_GRAFANA_PORT:-3000}"
@@ -175,6 +248,13 @@ services:
     depends_on:
       loki:
         condition: service_started
+        required: false
+      victorialogs:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
     command:
       - "--transport"
       - "streamable-http"
@@ -184,7 +264,14 @@ services:
       - "${NXTFLOW_MCP_PORT:-8000}"
       - "--stateless-http"
     environment:
+      NXTFLOW_BACKEND: ${NXTFLOW_BACKEND:-loki}
       NXTFLOW_LOKI_URL: http://loki:3100
+      NXTFLOW_VICTORIALOGS_URL: ${NXTFLOW_VICTORIALOGS_URL:-http://victorialogs:9428}
+      NXTFLOW_CLICKHOUSE_URL: ${NXTFLOW_CLICKHOUSE_URL:-http://clickhouse:8123}
+      NXTFLOW_CLICKHOUSE_DATABASE: ${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}
+      NXTFLOW_CLICKHOUSE_TABLE: ${NXTFLOW_CLICKHOUSE_TABLE:-flows}
+      NXTFLOW_CLICKHOUSE_USER: ${NXTFLOW_CLICKHOUSE_USER:-default}
+      NXTFLOW_CLICKHOUSE_PASSWORD: ${NXTFLOW_CLICKHOUSE_PASSWORD:-nxtflow}
       NXTFLOW_JOB: ${NXTFLOW_JOB:-nxtflow}
       NXTFLOW_MCP_PORT: ${NXTFLOW_MCP_PORT:-8000}
       NXTFLOW_TLS_VERIFY: "true"
@@ -227,6 +314,8 @@ services:
 volumes:
   goflow2-buffer:
   loki-data:
+  victorialogs-data:
+  clickhouse-data:
   prometheus-data:
   grafana-data:
 

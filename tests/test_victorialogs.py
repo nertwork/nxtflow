@@ -1,0 +1,401 @@
+"""Unit and integration tests for VictoriaLogs backend client and enricher shipper."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Self
+
+import pytest
+
+from nxtflow.backends import BackendError, create_backend_client
+from nxtflow.config import NxtflowConfig, escape_logsql_string, load_config, sanitize_logsql_regex
+from nxtflow.enricher.app import EnricherPipeline, load_enricher_config
+from nxtflow.victorialogs import VictoriaLogsClient, VictoriaLogsError
+
+
+class _MockVictoriaLogsServer:
+    def __init__(self) -> None:
+        self.paths: list[str] = []
+        self.queries: list[str] = []
+        self.headers_seen: list[dict[str, str]] = []
+        self.ingested_batches: list[list[dict[str, Any]]] = []
+        self.ingest_query_params: list[dict[str, list[str]]] = []
+        self.error_mode: str = ""
+        self.ingest_mode: str = "ok"
+        self.ingest_attempts: int = 0
+        self.empty_logs: bool = False
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                parent.paths.append(parsed.path)
+                parent.headers_seen.append({k.lower(): v for k, v in self.headers.items()})
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+
+                if parsed.path == "/insert/jsonline":
+                    parent.ingest_attempts += 1
+                    parent.ingest_query_params.append(urllib.parse.parse_qs(parsed.query))
+                    if parent.ingest_mode == "503_once" and parent.ingest_attempts == 1:
+                        self.send_response(503)
+                        self.end_headers()
+                        return
+                    if parent.ingest_mode == "400":
+                        self.send_response(400)
+                        self.end_headers()
+                        return
+                    text = gzip.decompress(raw).decode("utf-8") if self.headers.get("Content-Encoding") == "gzip" else raw.decode("utf-8")
+                    rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+                    parent.ingested_batches.append(rows)
+                    self.send_response(200)
+                    self.end_headers()
+                    return
+
+                if parent.error_mode == "http500":
+                    self.send_response(500)
+                    self.send_header("Content-Length", "4")
+                    self.end_headers()
+                    self.wfile.write(b"boom")
+                    return
+                if parent.error_mode == "bad_json":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "8")
+                    self.end_headers()
+                    self.wfile.write(b"not-json")
+                    return
+                if parent.error_mode == "non_dict":
+                    body = b"[]"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                params = urllib.parse.parse_qs(raw.decode("utf-8"))
+                q = params.get("query", [""])[0]
+                if q:
+                    parent.queries.append(q)
+
+                if parsed.path == "/select/logsql/field_values":
+                    body = json.dumps(
+                        {"values": [{"value": "edge-a", "hits": 12}, {"value": "edge-b", "hits": 5}]}
+                    ).encode("utf-8")
+                elif parsed.path == "/select/logsql/stats_query":
+                    if "stats by (site, dir)" in q:
+                        res = [
+                            {"metric": {"site": "edge-a", "dir": "down"}, "value": [1700000000, "2048"]},
+                            {"metric": {"site": "edge-a", "dir": "up"}, "value": [1700000000, "1024"]},
+                        ]
+                    elif "stats by (site)" in q:
+                        res = [{"metric": {"site": "edge-a"}, "value": [1700000000, "3072"]}]
+                    elif "stats by (src_host, dst_host)" in q:
+                        res = [{"metric": {"src_host": "web-1", "dst_host": "cloudflare"}, "value": [1700000000, "1000"]}]
+                    elif "stats by (src_host)" in q:
+                        res = [{"metric": {"src_host": "web-1"}, "value": [1700000000, "1000"]}]
+                    elif "stats by (dst_host)" in q:
+                        res = [{"metric": {"dst_host": "cloudflare"}, "value": [1700000000, "1000"]}]
+                    elif "stats by (dst_port)" in q:
+                        res = [
+                            {"metric": {"dst_port": "443"}, "value": [1700000000, "1000"]},
+                            {"metric": {"dst_port": "51820"}, "value": [1700000000, "500"]},
+                        ]
+                    else:
+                        res = [{"metric": {}, "value": [1700000000, "1024"]}]
+                    body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": res}}).encode(
+                        "utf-8"
+                    )
+                elif parsed.path == "/select/logsql/stats_query_range":
+                    body = json.dumps(
+                        {
+                            "status": "success",
+                            "data": {
+                                "resultType": "matrix",
+                                "result": [{"metric": {}, "values": [[1700000000, "125"], [1700000015, "250"]]}],
+                            },
+                        }
+                    ).encode("utf-8")
+                elif parsed.path == "/select/logsql/query":
+                    if parent.empty_logs:
+                        body = b""
+                    else:
+                        rows = [
+                            {
+                                "_time": "2026-01-01T00:00:00.000000000Z",
+                                "_msg": "web-1 -> cloudflare-dns :53 UDP 1024B",
+                                "job": "nxtflow",
+                                "site": "edge-a",
+                                "dir": "up",
+                                "bytes": "1024",
+                                "packets": "4",
+                                "src_addr": "192.168.1.10",
+                                "dst_addr": "1.1.1.1",
+                                "src_host": "web-1",
+                                "dst_host": "cloudflare-dns",
+                                "proto": "UDP",
+                                "src_port": "51000",
+                                "dst_port": "53",
+                            }
+                        ]
+                        body = ("\n".join(json.dumps(r) for r in rows) + "\n").encode("utf-8")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self._srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self._srv.server_address[1]}"
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self._srv.shutdown()
+        self._srv.server_close()
+
+
+def test_victorialogs_config_and_escaping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_file = tmp_path / "vl.yaml"
+    cfg_file.write_text(
+        """
+backend: victorialogs
+victorialogs:
+  url: https://vl.example.com/
+  username: vluser
+  password: vlpassword
+  bearerToken: vltok
+  accountId: "42"
+  projectId: "7"
+  tlsVerify: false
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("NXTFLOW_CONFIG_FILE", raising=False)
+    cfg = load_config(config_file=cfg_file)
+    assert cfg.backend == "victorialogs"
+    assert cfg.victorialogs_url == "https://vl.example.com"
+    assert cfg.victorialogs_user == "vluser"
+    assert cfg.victorialogs_password == "vlpassword"
+    assert cfg.victorialogs_token == "vltok"
+    assert cfg.victorialogs_account_id == "42"
+    assert cfg.victorialogs_project_id == "7"
+    assert cfg.victorialogs_tls_verify is False
+    redacted = cfg.redacted_dict()
+    assert redacted["victorialogs_token"] == "***"
+    assert redacted["victorialogs_password"] == "***"
+    assert isinstance(create_backend_client(cfg), VictoriaLogsClient)
+
+    monkeypatch.setenv("NXTFLOW_BACKEND", "victorialogs")
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_URL", "http://env-vl:9428/")
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_USERNAME", "envusr")
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_PASSWORD", "envpwd")
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_TOKEN", "envtok")
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_ACCOUNT_ID", "99")
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_PROJECT_ID", "11")
+    env_cfg = load_config(config_file=cfg_file)
+    assert env_cfg.victorialogs_url == "http://env-vl:9428"
+    assert env_cfg.victorialogs_user == "envusr"
+    assert env_cfg.victorialogs_token == "envtok"
+    assert env_cfg.victorialogs_account_id == "99"
+    assert env_cfg.victorialogs_project_id == "11"
+
+    assert escape_logsql_string('a"b\\c\n\x00') == 'a\\"b\\\\c'
+    assert '"' not in sanitize_logsql_regex('host" OR *') or '\\"' in sanitize_logsql_regex('host" OR *')
+    with pytest.raises(ValueError, match="cannot be empty"):
+        sanitize_logsql_regex("  \n ")
+
+
+def test_victorialogs_all_10_query_methods_and_errors(tmp_path: Path) -> None:
+    with _MockVictoriaLogsServer() as srv:
+        cfg = NxtflowConfig(
+            backend="victorialogs",
+            victorialogs_url=srv.url,
+            victorialogs_token="secret-vl-tok",
+            victorialogs_account_id="10",
+            victorialogs_project_id="20",
+            job="customflow",
+        )
+        client = create_backend_client(cfg)
+        assert isinstance(client, VictoriaLogsClient)
+
+        assert client.check_readiness() == ["edge-a", "edge-b"]
+        assert srv.headers_seen[-1]["authorization"] == "Bearer secret-vl-tok"
+        assert srv.headers_seen[-1]["accountid"] == "10"
+        assert srv.headers_seen[-1]["projectid"] == "20"
+
+        st = client.get_status_data("5m")
+        assert st["backend"] == "victorialogs"
+        assert st["sites_registered"] == ["edge-a", "edge-b"]
+        assert st["active_streams"] == 2
+        assert st["expected_streams"] == 6
+
+        summary = client.get_summary_data("15m", site_val="edge-a")
+        assert summary["download"]["bytes"] == 1024.0
+        assert summary["download"]["p95_bps"] == 2000.0
+        assert summary["download"]["max_bps"] == 2000.0
+        assert summary["by_site"]["edge-a"]["bytes"] == 3072.0
+
+        top_src = client.get_top_data("src_host", n=5)
+        assert top_src[0]["name"] == "web-1"
+        assert top_src[0]["bits"] == 8000.0
+        assert top_src[0]["bytes"] == 1000.0
+        assert any('NOT src_host:="multicast"' in q for q in srv.queries)
+
+        top_dst = client.get_top_data("dst_host", n=5)
+        assert top_dst[0]["name"] == "cloudflare"
+        with pytest.raises(ValueError, match="Unsupported top field"):
+            client.get_top_data("src_addr")
+
+        conns = client.get_top_connections_data(n=5)
+        assert conns[0]["src"] == "web-1" and conns[0]["dst"] == "cloudflare"
+
+        ports = client.get_top_ports_data(n=10)
+        assert [p["port"] for p in ports] == ["443", "51820"]
+
+        host = client.get_host_data("web-1")
+        assert host is not None and host["flows"] == 1 and host["bytes"] == 1024
+
+        sessions = client.get_sessions_data("web-1")
+        assert sessions[0]["dst"] == "cloudflare-dns" and sessions[0]["bytes"] == 1024
+
+        total, rows = client.get_search_data("cloudflare", n=5)
+        assert total == 1 and rows[0]["dst_port"] == 53 and rows[0]["bytes"] == 1024
+
+        directory = client.get_directory_data()
+        assert directory == {"1.1.1.1": "cloudflare-dns", "192.168.1.10": "web-1"}
+
+        srv.empty_logs = True
+        assert client.get_host_data("missing") is None
+
+        srv.error_mode = "http500"
+        with pytest.raises(VictoriaLogsError, match="HTTP 500"):
+            client.check_readiness()
+
+        srv.error_mode = "bad_json"
+        with pytest.raises(VictoriaLogsError, match="Invalid JSON"):
+            client.check_readiness()
+
+        srv.error_mode = "non_dict"
+        with pytest.raises(VictoriaLogsError, match="non-object JSON"):
+            client.check_readiness()
+
+    with pytest.raises(VictoriaLogsError, match="Invalid TLS configuration"):
+        VictoriaLogsClient(NxtflowConfig(backend="victorialogs", tls_verify=str(tmp_path / "missing-ca.pem")))
+    assert issubclass(VictoriaLogsError, BackendError)
+
+
+def test_enricher_victorialogs_shipper_ingest_retry_and_metrics(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "enricher.yaml"
+    with _MockVictoriaLogsServer() as srv:
+        cfg_path.write_text(
+            f"""
+collector:
+  site: site-vl
+  job: vljob
+  includeSamplerLabel: true
+ingest:
+  http:
+    enabled: false
+metrics:
+  listenAddr: 127.0.0.1:0
+resolution:
+  rdns:
+    enabled: false
+  staticHosts:
+    192.168.1.10: web-1
+shipper:
+  backend: victorialogs
+  victorialogs:
+    url: {srv.url}
+    username: vl-u
+    password: vl-p
+    accountId: "12"
+    projectId: "34"
+    batchMaxEntries: 5
+    batchMaxWaitSeconds: 0.05
+    maxRetries: 2
+    initialBackoffSeconds: 0.01
+    maxBackoffSeconds: 0.02
+""",
+            encoding="utf-8",
+        )
+        cfg = load_enricher_config(config_file=cfg_path)
+        assert cfg.shipper_backend == "victorialogs"
+        assert cfg.batch_max_entries == 5
+
+        srv.ingest_mode = "503_once"
+        pipeline = EnricherPipeline(cfg)
+        try:
+            pipeline.ingest_records(
+                [
+                    {
+                        "src_addr": "192.168.1.10",
+                        "dst_addr": "8.8.8.8",
+                        "bytes": 1500,
+                        "packets": 3,
+                        "proto": 17,
+                        "src_port": 51000,
+                        "dst_port": 53,
+                        "sampler_address": "10.0.0.1",
+                        "time_received_ns": 1700000000_123456789,
+                    }
+                ]
+            )
+            pipeline.flush()
+            assert len(srv.ingested_batches) == 1
+            row = srv.ingested_batches[0][0]
+            assert row["_time"] == "2023-11-14T22:13:20.123456789Z"
+            assert row["_msg"] == "web-1 -> google-dns :53 UDP 1500B"
+            assert row["job"] == "vljob"
+            assert row["site"] == "site-vl"
+            assert row["dir"] == "up"
+            assert row["sampler_address"] == "10.0.0.1"
+            assert srv.ingest_query_params[0]["_stream_fields"] == ["job,site,dir"]
+            assert srv.ingest_query_params[0]["_time_field"] == ["_time"]
+            assert srv.ingest_query_params[0]["_msg_field"] == ["_msg"]
+            assert srv.headers_seen[-1]["accountid"] == "12"
+            assert srv.headers_seen[-1]["projectid"] == "34"
+            assert srv.headers_seen[-1]["authorization"].startswith("Basic ")
+
+            srv.ingest_mode = "400"
+            pipeline.ingest_records(
+                [
+                    {
+                        "src_addr": "192.168.1.10",
+                        "dst_addr": "8.8.8.8",
+                        "bytes": 100,
+                        "packets": 1,
+                        "proto": "TCP",
+                        "src_port": 1000,
+                        "dst_port": 443,
+                    }
+                ]
+            )
+            pipeline.flush()
+
+            metrics_text = pipeline.metrics.render().decode("utf-8")
+            assert 'nxtflow_backend_push_requests_total{backend="victorialogs",status="5xx"} 1.0' in metrics_text
+            assert 'nxtflow_backend_push_requests_total{backend="victorialogs",status="2xx"} 1.0' in metrics_text
+            assert 'nxtflow_backend_push_requests_total{backend="victorialogs",status="4xx"} 1.0' in metrics_text
+            assert 'nxtflow_backend_push_errors_total{backend="victorialogs"} 1.0' in metrics_text
+        finally:
+            pipeline.stop()

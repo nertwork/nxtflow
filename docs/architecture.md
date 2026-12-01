@@ -8,11 +8,17 @@
 flowchart TD
   A["NetFlow v5/v9 · IPFIX · sFlow Exporters"] -->|UDP 2055 / 6343| B["GoFlow2 v2.2.7 (-transport=file)"]
   B -->|/var/log/goflow2/raw.jsonl| C["nxtflow-enricher"]
-  C -->|Shipper mode: direct| D["Grafana Loki (/loki/api/v1/push gzip)"]
+  C -->|backend: loki| D1["Grafana Loki (/loki/api/v1/push gzip)"]
+  C -->|backend: victorialogs| D2["VictoriaLogs (/insert/jsonline gzip)"]
+  C -->|backend: clickhouse| D3["ClickHouse (MergeTree JSONEachRow gzip)"]
   C -->|Shipper mode: alloy| E["Grafana Alloy Sidecar -> Loki"]
   C -->|:9090/metrics| F["Prometheus / ServiceMonitor"]
-  D --> G["Grafana Dashboard (nxtflow-overview)"]
-  D --> H["nxtflow CLI & nxtflow-mcp"]
+  D1 --> G["Grafana Dashboard (nxtflow-overview)"]
+  D2 --> G
+  D3 --> G
+  D1 --> H["nxtflow CLI & nxtflow-mcp"]
+  D2 --> H
+  D3 --> H
 ```
 
 ## Collector & Enricher Wiring
@@ -36,9 +42,20 @@ For every `src_addr` and `dst_addr`, `nxtflow-enricher` resolves human-readable 
 6. **Reverse DNS Cache** (bounded LRU+TTL `RDNSCache` with configurable `private` PTR lookup)
 7. **Public CIDR Directory** (`103` built-in IPv4/IPv6 cloud, CDN, and DNS ranges)
 
-## Loki Stream & JSON Schema
+## Storage Backends (Loki vs. VictoriaLogs vs. ClickHouse)
 
-Streams use strictly three labels to prevent index cardinality growth:
+`nxtflow-enricher`, `nxtflow` CLI, and `nxtflow-mcp` share a unified backend factory (`NXTFLOW_BACKEND` = `loki` | `victorialogs` | `clickhouse`):
+
+| Dimension | Grafana Loki (Default) | VictoriaLogs | ClickHouse |
+|---|---|---|---|
+| **Ingest Endpoint** | `POST /loki/api/v1/push` (gzip JSON) | `POST /insert/jsonline` (gzip NDJSON) | `POST /?query=INSERT+INTO+{db}.{table}+FORMAT+JSONEachRow` (gzip) |
+| **Query API** | LogQL (`/loki/api/v1/query*`) | LogsQL (`/select/logsql/*`) | HTTP SQL (`FORMAT JSON`) |
+| **Schema / Labels** | `{job, site, dir}` bounded streams (`5000`-series safe) | `_stream_fields=job,site,dir`, native high-cardinality fields | `MergeTree` partitioned `toYYYYMMDD(ts)`, TTL `ttlDays` |
+| **Auth / Multitenancy** | Basic / Bearer / `X-Scope-OrgID` | Basic / Bearer / `AccountID` + `ProjectID` | `X-ClickHouse-User` / `X-ClickHouse-Key` |
+
+### Loki Stream & JSON Schema
+
+Loki streams use strictly three labels to prevent index cardinality growth:
 
 ```text
 {job="nxtflow", site="<collector.site>", dir="up|down|lan"}
@@ -66,6 +83,8 @@ Each JSON log line contains 11 fields (plus optional `sampler_address` when `col
 - `nxtflow_bytes_total{site, dir, proto}` (Counter)
 - `nxtflow_loki_push_requests_total{status}` (Counter)
 - `nxtflow_loki_push_errors_total` (Counter)
+- `nxtflow_backend_push_requests_total{backend, status}` (Counter)
+- `nxtflow_backend_push_errors_total{backend}` (Counter)
 - `nxtflow_dropped_flows_total` (Counter)
 - `nxtflow_rdns_cache_hits_total` / `nxtflow_rdns_cache_misses_total` (Counters)
 - `nxtflow_ring_buffer_size` (Gauge)

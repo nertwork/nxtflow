@@ -1,9 +1,10 @@
-"""Tests for standalone Docker Compose stack, provisioning configs, and synthetic demo flow generator."""
+"""Tests for standalone Docker Compose stack, multi-backend provisioning, and scripts."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -34,6 +35,8 @@ def test_compose_files_and_env_example_valid() -> None:
     expected_services = {
         "init-volumes",
         "loki",
+        "victorialogs",
+        "clickhouse",
         "prometheus",
         "goflow2",
         "enricher",
@@ -42,12 +45,40 @@ def test_compose_files_and_env_example_valid() -> None:
         "demo-generator",
     }
     assert expected_services <= set(services)
+    assert "profiles" not in services["loki"]
+    assert services["victorialogs"]["profiles"] == ["victorialogs"]
+    assert services["victorialogs"]["image"] == "victoriametrics/victoria-logs:v1.24.0-victorialogs"
+    assert "/health" in " ".join(services["victorialogs"]["healthcheck"]["test"])
+    assert services["clickhouse"]["profiles"] == ["clickhouse"]
+    assert services["clickhouse"]["image"] == "clickhouse/clickhouse-server:25.8-alpine"
+    assert "/ping" in " ".join(services["clickhouse"]["healthcheck"]["test"])
+    assert services["clickhouse"]["environment"]["CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT"] == "1"
     assert services["demo-generator"]["profiles"] == ["demo"]
+
+    for svc_name in ("enricher", "nxtflow-mcp"):
+        env = services[svc_name]["environment"]
+        for key in (
+            "NXTFLOW_BACKEND",
+            "NXTFLOW_VICTORIALOGS_URL",
+            "NXTFLOW_CLICKHOUSE_URL",
+            "NXTFLOW_CLICKHOUSE_DATABASE",
+            "NXTFLOW_CLICKHOUSE_TABLE",
+        ):
+            assert key in env, f"Missing {key} on {svc_name}"
 
     env_text = env_example_path.read_text(encoding="utf-8")
     for var in (
+        "NXTFLOW_BACKEND",
         "NXTFLOW_GRAFANA_PORT",
         "NXTFLOW_LOKI_PORT",
+        "NXTFLOW_VICTORIALOGS_PORT",
+        "NXTFLOW_VICTORIALOGS_URL",
+        "NXTFLOW_CLICKHOUSE_PORT",
+        "NXTFLOW_CLICKHOUSE_URL",
+        "NXTFLOW_CLICKHOUSE_DATABASE",
+        "NXTFLOW_CLICKHOUSE_TABLE",
+        "NXTFLOW_CLICKHOUSE_USER",
+        "NXTFLOW_CLICKHOUSE_PASSWORD",
         "NXTFLOW_NETFLOW_PORT",
         "NXTFLOW_SFLOW_PORT",
         "NXTFLOW_GOFLOW2_METRICS_PORT",
@@ -78,10 +109,11 @@ def test_docker_compose_config_renders_cleanly() -> None:
     if res.returncode != 0 and "is not a docker command" in res.stderr:
         pytest.skip("docker compose plugin not installed")
     assert res.returncode == 0, f"docker compose config failed: {res.stderr}"
+
     res_custom = subprocess.run(
         [docker_bin, "compose", "--env-file", str(REPO_ROOT / ".env.example"), "config"],
         cwd=REPO_ROOT,
-        env={**dict(__import__("os").environ), "NXTFLOW_GRAFANA_PORT": "3030", "NXTFLOW_MCP_PORT": "18000"},
+        env={**os.environ, "NXTFLOW_GRAFANA_PORT": "3030", "NXTFLOW_MCP_PORT": "18000"},
         capture_output=True,
         text=True,
         check=False,
@@ -92,6 +124,52 @@ def test_docker_compose_config_renders_cleanly() -> None:
     assert rendered["services"]["grafana"]["ports"][0]["target"] == 3030
     assert rendered["services"]["nxtflow-mcp"]["ports"][0]["target"] == 18000
     assert "18000" in rendered["services"]["nxtflow-mcp"]["command"]
+    assert "victorialogs" not in rendered["services"]
+    assert "clickhouse" not in rendered["services"]
+
+    res_vl = subprocess.run(
+        [
+            docker_bin,
+            "compose",
+            "--env-file",
+            str(REPO_ROOT / ".env.example"),
+            "--profile",
+            "victorialogs",
+            "config",
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "NXTFLOW_BACKEND": "victorialogs"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_vl.returncode == 0, res_vl.stderr
+    rendered_vl = yaml.safe_load(res_vl.stdout)
+    assert "victorialogs" in rendered_vl["services"]
+    assert rendered_vl["services"]["enricher"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
+    assert rendered_vl["services"]["nxtflow-mcp"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
+
+    res_ch = subprocess.run(
+        [
+            docker_bin,
+            "compose",
+            "--env-file",
+            str(REPO_ROOT / ".env.example"),
+            "--profile",
+            "clickhouse",
+            "config",
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "NXTFLOW_BACKEND": "clickhouse"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_ch.returncode == 0, res_ch.stderr
+    rendered_ch = yaml.safe_load(res_ch.stdout)
+    assert "clickhouse" in rendered_ch["services"]
+    assert rendered_ch["services"]["enricher"]["environment"]["NXTFLOW_BACKEND"] == "clickhouse"
+    assert rendered_ch["services"]["nxtflow-mcp"]["environment"]["NXTFLOW_BACKEND"] == "clickhouse"
 
 
 def test_compose_supporting_configs_schema() -> None:
@@ -104,7 +182,12 @@ def test_compose_supporting_configs_schema() -> None:
     assert enricher_cfg["ingest"]["file"]["enabled"] is True
     assert enricher_cfg["ingest"]["file"]["path"] == "/var/log/goflow2/raw.jsonl"
     assert enricher_cfg["shipper"]["mode"] == "direct"
+    assert enricher_cfg["shipper"]["backend"] == "loki"
     assert enricher_cfg["shipper"]["loki"]["url"] == "http://loki:3100"
+    assert enricher_cfg["shipper"]["victorialogs"]["url"] == "http://victorialogs:9428"
+    assert enricher_cfg["shipper"]["clickhouse"]["url"] == "http://clickhouse:8123"
+    assert enricher_cfg["shipper"]["clickhouse"]["database"] == "nxtflow"
+    assert enricher_cfg["shipper"]["clickhouse"]["table"] == "flows"
 
     prom_cfg = yaml.safe_load((REPO_ROOT / "docker" / "prometheus" / "prometheus.yml").read_text(encoding="utf-8"))
     jobs = {sc["job_name"]: sc for sc in prom_cfg["scrape_configs"]}
@@ -121,6 +204,20 @@ def test_compose_supporting_configs_schema() -> None:
     assert by_uid["prometheus"]["type"] == "prometheus"
     assert by_uid["prometheus"]["url"] == "http://prometheus:9090"
 
+    vl_ds_cfg = yaml.safe_load(
+        (REPO_ROOT / "docker" / "grafana" / "datasources" / "victorialogs.yaml").read_text(encoding="utf-8")
+    )
+    vl_by_uid = {ds["uid"]: ds for ds in vl_ds_cfg["datasources"]}
+    assert vl_by_uid["victorialogs"]["type"] == "victoriametrics-logs-datasource"
+    assert vl_by_uid["prometheus"]["type"] == "prometheus"
+
+    ch_ds_cfg = yaml.safe_load(
+        (REPO_ROOT / "docker" / "grafana" / "datasources" / "clickhouse.yaml").read_text(encoding="utf-8")
+    )
+    ch_by_uid = {ds["uid"]: ds for ds in ch_ds_cfg["datasources"]}
+    assert ch_by_uid["clickhouse"]["type"] == "grafana-clickhouse-datasource"
+    assert ch_by_uid["prometheus"]["type"] == "prometheus"
+
     dash_prov = yaml.safe_load(
         (REPO_ROOT / "docker" / "grafana" / "provisioning" / "dashboards" / "dashboards.yaml").read_text(
             encoding="utf-8"
@@ -129,30 +226,142 @@ def test_compose_supporting_configs_schema() -> None:
     assert dash_prov["providers"][0]["options"]["path"] == "/var/lib/grafana/dashboards"
 
 
-def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> None:
-    src = REPO_ROOT / "charts" / "nxtflow" / "files" / "dashboards" / "nxtflow-overview.json"
-    dst_dir = tmp_path / "dashboards"
-    dst = dst_dir / "nxtflow-overview.json"
+def _run_grafana_entrypoint(tmp_path: Path, backend: str, extra_env: dict[str, str] | None = None) -> tuple[Path, str]:
+    dash_src = tmp_path / "dashboards-src"
+    dash_src.mkdir(parents=True, exist_ok=True)
+    real_dash_dir = REPO_ROOT / "charts" / "nxtflow" / "files" / "dashboards"
+    for fname in ("nxtflow-overview.json", "nxtflow-overview-victorialogs.json", "nxtflow-overview-clickhouse.json"):
+        real_file = real_dash_dir / fname
+        if real_file.is_file():
+            shutil.copy2(real_file, dash_src / fname)
+        else:
+            # Fallback fixture only if sibling dashboard file has not been generated yet
+            placeholder = "${DS_VICTORIALOGS}" if "victorialogs" in fname else "${DS_CLICKHOUSE}"
+            expr = 'job:="nxtflow"' if "victorialogs" in fname else "job = 'nxtflow' FROM nxtflow.flows"
+            (dash_src / fname).write_text(
+                json.dumps({"uid": "nxtflow-overview", "ds": placeholder, "prom": "${DS_PROMETHEUS}", "q": expr}),
+                encoding="utf-8",
+            )
+
+    dst_root = tmp_path / "grafana-data"
+    dst_dash_dir = dst_root / "dashboards"
+    dst_prov_dir = dst_root / "provisioning"
+
     entrypoint = (REPO_ROOT / "docker" / "grafana" / "entrypoint.sh").read_text(encoding="utf-8")
     patched = (
-        entrypoint.replace("/etc/grafana/dashboards-src/nxtflow-overview.json", str(src))
-        .replace("/var/lib/grafana/dashboards", str(dst_dir))
-        .replace('exec /run.sh "$@"', "")
+        entrypoint.replace("/etc/grafana/dashboards-src", str(dash_src))
+        .replace("/var/lib/grafana/dashboards", str(dst_dash_dir))
+        .replace("/etc/grafana/provisioning-src", str(REPO_ROOT / "docker" / "grafana" / "provisioning"))
+        .replace("/etc/grafana/datasources-src", str(REPO_ROOT / "docker" / "grafana" / "datasources"))
+        .replace("/var/lib/grafana/provisioning", str(dst_prov_dir))
+        .replace('exec /run.sh "$@"', 'printf "PLUGINS=%s\\n" "${GF_INSTALL_PLUGINS:-}"')
     )
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "NXTFLOW_BACKEND": backend,
+        "NXTFLOW_JOB": "edgejob",
+        "GF_INSTALL_PLUGINS": "volkovlabs-echarts-panel",
+        **(extra_env or {}),
+    }
     res = subprocess.run(
         ["sh", "-c", patched],
-        env={"PATH": "/usr/bin:/bin", "NXTFLOW_JOB": "edgejob"},
+        env=env,
         capture_output=True,
         text=True,
         check=False,
     )
     assert res.returncode == 0, res.stderr
-    raw = dst.read_text(encoding="utf-8")
-    assert "${DS_LOKI}" not in raw
-    assert "${DS_PROMETHEUS}" not in raw
-    assert 'job=\\"edgejob\\"' in raw
-    parsed = json.loads(raw)
-    assert parsed["uid"] == "nxtflow-overview"
+    return dst_root, res.stdout
+
+
+def test_grafana_entrypoint_substitutes_datasources_and_job(tmp_path: Path) -> None:
+    # Default Loki backend
+    loki_root, loki_out = _run_grafana_entrypoint(tmp_path / "loki", "loki")
+    raw_loki = (loki_root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
+    assert "${DS_LOKI}" not in raw_loki
+    assert "${DS_PROMETHEUS}" not in raw_loki
+    assert 'job=\\"edgejob\\"' in raw_loki
+    assert json.loads(raw_loki)["uid"] == "nxtflow-overview"
+    loki_ds = yaml.safe_load((loki_root / "provisioning" / "datasources" / "datasources.yaml").read_text(encoding="utf-8"))
+    assert {ds["uid"] for ds in loki_ds["datasources"]} == {"loki", "prometheus"}
+    assert "PLUGINS=volkovlabs-echarts-panel" in loki_out
+
+    # VictoriaLogs backend
+    vl_root, vl_out = _run_grafana_entrypoint(
+        tmp_path / "vl",
+        "victorialogs",
+        {"NXTFLOW_VICTORIALOGS_URL": "http://vl.internal:9428"},
+    )
+    raw_vl = (vl_root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
+    assert "${DS_VICTORIALOGS}" not in raw_vl
+    assert "${DS_PROMETHEUS}" not in raw_vl
+    assert json.loads(raw_vl)["uid"] == "nxtflow-overview"
+    vl_ds = yaml.safe_load((vl_root / "provisioning" / "datasources" / "datasources.yaml").read_text(encoding="utf-8"))
+    vl_by_uid = {ds["uid"]: ds for ds in vl_ds["datasources"]}
+    assert vl_by_uid["victorialogs"]["url"] == "http://vl.internal:9428"
+    assert "victoriametrics-logs-datasource" in vl_out
+
+    # ClickHouse backend
+    ch_root, ch_out = _run_grafana_entrypoint(
+        tmp_path / "ch",
+        "clickhouse",
+        {
+            "NXTFLOW_CLICKHOUSE_URL": "http://ch.internal:8123",
+            "NXTFLOW_CLICKHOUSE_DATABASE": "netflow_db",
+            "NXTFLOW_CLICKHOUSE_TABLE": "records",
+            "NXTFLOW_CLICKHOUSE_USER": "reader",
+            "NXTFLOW_CLICKHOUSE_PASSWORD": "secret",
+        },
+    )
+    raw_ch = (ch_root / "dashboards" / "nxtflow-overview.json").read_text(encoding="utf-8")
+    assert "${DS_CLICKHOUSE}" not in raw_ch
+    assert "${DS_PROMETHEUS}" not in raw_ch
+    assert json.loads(raw_ch)["uid"] == "nxtflow-overview"
+    ch_ds = yaml.safe_load((ch_root / "provisioning" / "datasources" / "datasources.yaml").read_text(encoding="utf-8"))
+    ch_by_uid = {ds["uid"]: ds for ds in ch_ds["datasources"]}
+    assert ch_by_uid["clickhouse"]["jsonData"]["host"] == "ch.internal"
+    assert ch_by_uid["clickhouse"]["jsonData"]["port"] == 8123
+    assert ch_by_uid["clickhouse"]["jsonData"]["protocol"] == "http"
+    assert ch_by_uid["clickhouse"]["jsonData"]["defaultDatabase"] == "netflow_db"
+    assert ch_by_uid["clickhouse"]["jsonData"]["username"] == "reader"
+    assert ch_by_uid["clickhouse"]["secureJsonData"]["password"] == "secret"
+    assert "grafana-clickhouse-datasource" in ch_out
+
+    # ClickHouse HTTPS endpoint keeps protocol=http and sets secure=true, and preserves numeric/special password types
+    ch_tls_root, _ = _run_grafana_entrypoint(
+        tmp_path / "ch_tls",
+        "clickhouse",
+        {
+            "NXTFLOW_CLICKHOUSE_URL": "https://ch.internal:8443",
+            "NXTFLOW_CLICKHOUSE_USER": "1234",
+            "NXTFLOW_CLICKHOUSE_PASSWORD": '01234"pass',
+        },
+    )
+    ch_tls_ds = yaml.safe_load(
+        (ch_tls_root / "provisioning" / "datasources" / "datasources.yaml").read_text(encoding="utf-8")
+    )
+    ch_tls_entry = next(ds for ds in ch_tls_ds["datasources"] if ds["uid"] == "clickhouse")
+    assert ch_tls_entry["jsonData"]["host"] == "ch.internal"
+    assert ch_tls_entry["jsonData"]["port"] == 8443
+    assert ch_tls_entry["jsonData"]["protocol"] == "http"
+    assert ch_tls_entry["jsonData"]["secure"] is True
+    assert ch_tls_entry["jsonData"]["username"] == "1234"
+    assert ch_tls_entry["secureJsonData"]["password"] == '01234"pass'
+
+
+def test_up_verify_scripts_and_makefile_targets() -> None:
+    for script_name in ("up.sh", "verify-stack.sh"):
+        script = REPO_ROOT / "scripts" / script_name
+        help_res = subprocess.run([str(script), "--help"], capture_output=True, text=True, check=False)
+        assert help_res.returncode == 0, help_res.stderr
+        assert "loki|victorialogs|clickhouse" in help_res.stdout
+
+        bad_res = subprocess.run([str(script), "--backend", "invalid"], capture_output=True, text=True, check=False)
+        assert bad_res.returncode != 0
+
+    makefile_text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    for target in ("up-victorialogs:", "up-clickhouse:", "verify-victorialogs:", "verify-clickhouse:"):
+        assert target in makefile_text, f"Missing Makefile target {target}"
 
 
 def test_demo_flows_packet_encoding() -> None:

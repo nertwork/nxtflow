@@ -1,0 +1,64 @@
+{{- if include "nxtflow.victorialogsBundled" . }}
+{{- include "nxtflow.validateConfig" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "nxtflow.bundledVictorialogsService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nxtflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: victorialogs
+spec:
+  serviceName: {{ include "nxtflow.bundledVictorialogsService" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "nxtflow.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: victorialogs
+  template:
+    metadata:
+      labels:
+        {{- include "nxtflow.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: victorialogs
+    spec:
+      containers:
+        - name: victorialogs
+          image: "{{ .Values.victorialogs.image.repository }}:{{ .Values.victorialogs.image.tag }}"
+          imagePullPolicy: {{ .Values.victorialogs.image.pullPolicy }}
+          args:
+            - "-storageDataPath=/victoria-logs-data"
+            - "-retentionPeriod={{ .Values.victorialogs.retentionPeriod | default "7d" }}"
+            - "-httpListenAddr=:{{ int .Values.victorialogs.service.port }}"
+            {{- range .Values.victorialogs.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ int .Values.victorialogs.service.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /victoria-logs-data
+          resources:
+            {{- toYaml .Values.victorialogs.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.victorialogs.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "nxtflow.bundledVictorialogsService" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}

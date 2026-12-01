@@ -756,3 +756,74 @@ timeout_seconds: 0.01
         validate_range(123)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="cannot be empty"):
         sanitize_logql_regex("   ` ")
+
+
+def test_cli_backend_flag_victorialogs_and_clickhouse(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class _BackendHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            if parsed.path == "/select/logsql/field_values":
+                payload: dict[str, object] = {"values": [{"value": "edge-a", "hits": 5}]}
+            elif parsed.path == "/select/logsql/stats_query":
+                q = urllib.parse.parse_qs(raw).get("query", [""])[0]
+                if "stats by (site, dir)" in q:
+                    res = [{"metric": {"site": "edge-a", "dir": "down"}, "value": [1700000000, "2048"]}]
+                elif "stats by (dst_port)" in q:
+                    res = [
+                        {"metric": {"dst_port": "443"}, "value": [1700000000, "1000"]},
+                        {"metric": {"dst_port": "51820"}, "value": [1700000000, "500"]},
+                    ]
+                else:
+                    res = [{"metric": {}, "value": [1700000000, "1024"]}]
+                payload = {"status": "success", "data": {"resultType": "vector", "result": res}}
+            elif "SELECT DISTINCT site" in raw:
+                payload = {"data": [{"site": "edge-a"}], "rows": 1}
+            elif "SELECT site, dir, sum(bytes)" in raw:
+                payload = {"data": [{"site": "edge-a", "dir": "down", "total_bytes": "2048"}], "rows": 1}
+            elif "SELECT site, sum(bytes)" in raw:
+                payload = {"data": [{"site": "edge-a", "total_bytes": "1024"}], "rows": 1}
+            elif "toStartOfInterval" in raw:
+                payload = {"data": [{"bucket": "2026-01-01 00:00:00", "bps": 1000.0}], "rows": 1}
+            else:
+                payload = {"data": [{"total_bytes": "1024"}], "rows": 1}
+
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _BackendHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+        monkeypatch.setenv("NXTFLOW_VICTORIALOGS_URL", base_url)
+        assert main(["status", "--backend", "victorialogs"]) == 0
+        assert f"victorialogs={base_url}" in capsys.readouterr().out
+        assert main(["top-ports", "--backend", "victorialogs", "--json"]) == 0
+        ports = json.loads(capsys.readouterr().out)
+        assert [p["port"] for p in ports] == ["443", "51820"]
+
+        monkeypatch.setenv("NXTFLOW_CLICKHOUSE_URL", base_url)
+        assert main(["status", "--backend", "clickhouse"]) == 0
+        assert f"clickhouse={base_url}" in capsys.readouterr().out
+        assert main(["summary", "--backend", "clickhouse", "--json"]) == 0
+        summary = json.loads(capsys.readouterr().out)
+        assert summary["download"]["bytes"] == 1024.0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    monkeypatch.setenv("NXTFLOW_BACKEND", "badbackend")
+    assert main(["status", "--json"]) == 2
+    assert "Invalid backend" in capsys.readouterr().err

@@ -59,9 +59,43 @@ netbox:
 
 shipper:
   mode: "direct"
+  backend: "loki"
   loki:
     url: "http://loki:3100"
     tenantId: ""
+    tlsVerify: true
+    caFile: ""
+    timeoutSeconds: 10.0
+    batchMaxEntries: 500
+    batchMaxWaitSeconds: 1.0
+    ringBufferMaxFlows: 50000
+    maxRetries: 5
+    initialBackoffSeconds: 0.5
+    maxBackoffSeconds: 15.0
+  victorialogs:
+    url: "http://victorialogs:9428"
+    username: ""
+    password: ""
+    bearerToken: ""
+    accountId: ""
+    projectId: ""
+    tlsVerify: true
+    caFile: ""
+    timeoutSeconds: 10.0
+    batchMaxEntries: 500
+    batchMaxWaitSeconds: 1.0
+    ringBufferMaxFlows: 50000
+    maxRetries: 5
+    initialBackoffSeconds: 0.5
+    maxBackoffSeconds: 15.0
+  clickhouse:
+    url: "http://clickhouse:8123"
+    database: "nxtflow"
+    table: "flows"
+    username: "default"
+    password: ""
+    ttlDays: 7
+    autoCreateTable: true
     tlsVerify: true
     caFile: ""
     timeoutSeconds: 10.0

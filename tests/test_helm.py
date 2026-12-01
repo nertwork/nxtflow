@@ -111,7 +111,13 @@ def test_values_schema_valid_and_rejects_invalid() -> None:
     default_values = yaml.safe_load((CHART_DIR / "values.yaml").read_text(encoding="utf-8"))
     jsonschema.validate(instance=default_values, schema=schema)
 
-    for fname in ("values-standalone.yaml", "values-integrated.yaml", "values-collector-only.yaml"):
+    for fname in (
+        "values-standalone.yaml",
+        "values-integrated.yaml",
+        "values-collector-only.yaml",
+        "values-victorialogs.yaml",
+        "values-clickhouse.yaml",
+    ):
         overlay = yaml.safe_load((EXAMPLES_DIR / fname).read_text(encoding="utf-8"))
         jsonschema.validate(instance=overlay, schema=schema)
 
@@ -120,6 +126,10 @@ def test_values_schema_valid_and_rejects_invalid() -> None:
         {"mcp": {"port": -5}},
         {"grafana": {"sankey": {"engine": "unknown"}}},
         {"collector": {"goflow2": {"transport": "kafka"}}},
+        {"storage": {"backend": "opensearch"}},
+        {"externalClickHouse": {"database": "bad-db!"}},
+        {"clickhouse": {"table": "123invalid"}},
+        {"externalVictoriaLogs": {"auth": {"type": "oauth"}}},
     ]
     for bad in invalid_cases:
         with pytest.raises(jsonschema.ValidationError):
@@ -168,6 +178,8 @@ def test_helm_lint_all_modes() -> None:
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-standalone.yaml")],
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-integrated.yaml")],
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-collector-only.yaml")],
+        [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml")],
+        [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-clickhouse.yaml")],
     ]
     for cmd in commands:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -258,6 +270,20 @@ def test_helm_negative_fail_guards() -> None:
         ["--set", "tags.standalone=false"],
         ["--set", "tags.standalone=true", "--set", "externalLoki.url=https://loki.example.com"],
         ["--set", "tags.standalone=false", "--set", "enricher.shipper.mode=file", "--set", "mcp.enabled=true"],
+        ["--set", "tags.standalone=false", "--set", "storage.backend=victorialogs"],
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=victorialogs",
+            "--set", "externalVictoriaLogs.url=https://vl.example.com",
+        ],
+        ["--set", "storage.backend=victorialogs", "--set", "enricher.shipper.mode=alloy"],
+        ["--set", "tags.standalone=false", "--set", "storage.backend=clickhouse"],
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=clickhouse",
+            "--set", "externalClickHouse.url=https://ch.example.com:8443",
+        ],
+        ["--set", "storage.backend=clickhouse", "--set", "enricher.shipper.mode=alloy"],
     ]
     for args in bad_cases:
         res = subprocess.run([helm_bin, "template", "bad", str(CHART_DIR), *args], capture_output=True, text=True, check=False)
@@ -586,3 +612,237 @@ def test_helm_grafana_datasource_sidecar_label_parameterized() -> None:
     custom_ds = next(d for d in custom_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-grafana-datasources")
     assert "grafana_datasource" not in custom_ds["metadata"]["labels"]
     assert custom_ds["metadata"]["labels"]["custom_ds_label"] == "custom_val"
+
+
+def test_grafana_backend_dashboards_json() -> None:
+    vl_dash = json.loads((CHART_DIR / "files" / "dashboards" / "nxtflow-overview-victorialogs.json").read_text(encoding="utf-8"))
+    assert vl_dash["uid"] == "nxtflow-overview"
+    assert {"DS_VICTORIALOGS", "DS_PROMETHEUS"} <= {item["name"] for item in vl_dash["__inputs"]}
+    vl_vars = {v["name"]: v for v in vl_dash["templating"]["list"]}
+    assert vl_vars["site"]["query"]["field"] == "site"
+    assert vl_vars["site"]["datasource"]["type"] == "victoriametrics-logs-datasource"
+    vl_col = next(p for p in vl_dash["panels"] if p["id"] == 3)
+    assert vl_col["targets"][0]["expr"] == 'max(up{service=~".*nxtflow.*"})'
+    vl_sankey = next(p for p in vl_dash["panels"] if p["id"] == 14)
+    assert vl_sankey["type"] == "volkovlabs-echarts-panel"
+    assert vl_sankey["targets"][0]["queryType"] == "stats"
+    assert "sum(bytes) as Value" in vl_sankey["targets"][0]["expr"]
+    vl_bw = next(p for p in vl_dash["panels"] if p["id"] == 4)
+    assert vl_bw["targets"][0]["queryType"] == "statsRange"
+
+    ch_dash = json.loads((CHART_DIR / "files" / "dashboards" / "nxtflow-overview-clickhouse.json").read_text(encoding="utf-8"))
+    assert ch_dash["uid"] == "nxtflow-overview"
+    assert {"DS_CLICKHOUSE", "DS_PROMETHEUS"} <= {item["name"] for item in ch_dash["__inputs"]}
+    ch_vars = {v["name"]: v for v in ch_dash["templating"]["list"]}
+    assert ch_vars["site"]["datasource"]["type"] == "grafana-clickhouse-datasource"
+    assert "nxtflow.flows" in ch_vars["site"]["query"]["rawSql"]
+    ch_col = next(p for p in ch_dash["panels"] if p["id"] == 3)
+    assert ch_col["targets"][0]["expr"] == 'max(up{service=~".*nxtflow.*"})'
+    ch_sankey = next(p for p in ch_dash["panels"] if p["id"] == 14)
+    assert ch_sankey["type"] == "volkovlabs-echarts-panel"
+    assert "FROM nxtflow.flows" in ch_sankey["targets"][0]["rawSql"]
+    assert "sum(bytes) AS Value" in ch_sankey["targets"][0]["rawSql"]
+
+
+def test_helm_victorialogs_standalone_and_external() -> None:
+    # 1. Standalone VictoriaLogs
+    vl_docs = _render_chart(
+        "vl",
+        "-f",
+        str(EXAMPLES_DIR / "values-victorialogs.yaml"),
+        "--set",
+        "monitoring.prometheusRule.enabled=true",
+    )
+    vl_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in vl_docs}
+    assert ("StatefulSet", "vl-nxtflow-victorialogs") in vl_names
+    assert ("Service", "vl-nxtflow-victorialogs") in vl_names
+    assert ("PersistentVolumeClaim", "vl-nxtflow-victorialogs") in vl_names
+    assert not any(k == "StatefulSet" and n.endswith("-loki") for k, n in vl_names if n)
+    assert ("StatefulSet", "vl-nxtflow-clickhouse") not in vl_names
+
+    vl_sts = next(d for d in vl_docs if d.get("kind") == "StatefulSet" and d["metadata"]["name"] == "vl-nxtflow-victorialogs")
+    vl_c = vl_sts["spec"]["template"]["spec"]["containers"][0]
+    assert vl_c["image"] == "victoriametrics/victoria-logs:v1.24.0-victorialogs"
+    assert "-retentionPeriod=7d" in vl_c["args"]
+    assert vl_c["ports"][0]["containerPort"] == 9428
+
+    graf_cm = next(d for d in vl_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "vl-grafana")
+    assert "victoriametrics-logs-datasource" in graf_cm["data"]["plugins"]
+    assert "volkovlabs-echarts-panel" in graf_cm["data"]["plugins"]
+
+    ds_cm = next(d for d in vl_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "vl-nxtflow-grafana-datasources")
+    ds_cfg = yaml.safe_load(ds_cm["data"]["nxtflow-datasources.yaml"])
+    ds_by_name = {d["name"]: d for d in ds_cfg["datasources"]}
+    assert ds_by_name["VictoriaLogs"]["type"] == "victoriametrics-logs-datasource"
+    assert ds_by_name["VictoriaLogs"]["uid"] == "victorialogs"
+    assert ds_by_name["VictoriaLogs"]["url"] == "http://vl-nxtflow-victorialogs:9428"
+    assert "Prometheus" in ds_by_name
+
+    dash_cm = next(d for d in vl_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "vl-nxtflow-dashboard")
+    parsed_dash = json.loads(dash_cm["data"]["nxtflow-overview-victorialogs.json"])
+    assert parsed_dash["panels"][0]["datasource"]["uid"] == "victorialogs"
+
+    enr_cm = next(d for d in vl_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "vl-nxtflow-enricher")
+    enr_cfg = yaml.safe_load(enr_cm["data"]["enricher.yaml"])
+    assert enr_cfg["shipper"]["backend"] == "victorialogs"
+    assert enr_cfg["shipper"]["victorialogs"]["url"] == "http://vl-nxtflow-victorialogs:9428"
+
+    col_dep = next(d for d in vl_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "vl-nxtflow-collector")
+    enr_c = next(c for c in col_dep["spec"]["template"]["spec"]["containers"] if c["name"] == "enricher")
+    enr_env = {e["name"]: e.get("value") for e in enr_c["env"]}
+    assert enr_env["NXTFLOW_BACKEND"] == "victorialogs"
+    assert enr_env["NXTFLOW_VICTORIALOGS_URL"] == "http://vl-nxtflow-victorialogs:9428"
+
+    mcp_dep = next(d for d in vl_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "vl-nxtflow-mcp")
+    mcp_env = {e["name"]: e.get("value") for e in mcp_dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert mcp_env["NXTFLOW_BACKEND"] == "victorialogs"
+    assert mcp_env["NXTFLOW_VICTORIALOGS_URL"] == "http://vl-nxtflow-victorialogs:9428"
+
+    prule = next(d for d in vl_docs if d.get("kind") == "PrometheusRule" and d["metadata"]["name"] == "vl-nxtflow")
+    alert_names = {r["alert"] for r in prule["spec"]["groups"][0]["rules"]}
+    assert {"NxtflowLokiPushErrors", "NxtflowBackendPushErrors"} <= alert_names
+
+    # Persistence toggle
+    vl_nopvc = _render_chart("vl", "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml"), "--set", "victorialogs.persistence.enabled=false")
+    assert not any(d.get("kind") == "PersistentVolumeClaim" and d["metadata"]["name"] == "vl-nxtflow-victorialogs" for d in vl_nopvc)
+
+    # 2. External VictoriaLogs with auth, multitenancy, CA, and NetSage Sankey
+    ext_docs = _render_chart(
+        "extvl",
+        "--set", "tags.standalone=false",
+        "--set", "storage.backend=victorialogs",
+        "--set", "externalVictoriaLogs.url=https://vl.example.com/",
+        "--set", "externalVictoriaLogs.accountId=42",
+        "--set", "externalVictoriaLogs.projectId=7",
+        "--set", "externalVictoriaLogs.auth.username=vluser",
+        "--set", "externalVictoriaLogs.auth.password=vlpass",
+        "--set", "externalVictoriaLogs.auth.bearerToken=vltok",
+        "--set", "externalVictoriaLogs.tls.existingCaConfigMap=vl-ca-cm",
+        "--set", "grafana.dashboardConfigMap.enabled=true",
+        "--set", "grafana.sankey.engine=netsage",
+        "--set", "collector.job=customvl",
+        "--set", r'enricher.classification.excludedHosts={a"b,c\d}',
+    )
+    ext_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in ext_docs}
+    assert ("StatefulSet", "extvl-nxtflow-victorialogs") not in ext_names
+    assert ("Secret", "extvl-nxtflow-backend-auth") in ext_names
+
+    ext_sec = next(d for d in ext_docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "extvl-nxtflow-backend-auth")
+    assert ext_sec["stringData"] == {"username": "vluser", "password": "vlpass", "bearerToken": "vltok"}
+
+    ext_mcp = next(d for d in ext_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "extvl-nxtflow-mcp")
+    ext_mcp_c = ext_mcp["spec"]["template"]["spec"]["containers"][0]
+    ext_mcp_env = {e["name"]: e for e in ext_mcp_c["env"]}
+    assert ext_mcp_env["NXTFLOW_VICTORIALOGS_URL"]["value"] == "https://vl.example.com"
+    assert ext_mcp_env["NXTFLOW_VICTORIALOGS_ACCOUNT_ID"]["value"] == "42"
+    assert ext_mcp_env["NXTFLOW_VICTORIALOGS_PROJECT_ID"]["value"] == "7"
+    assert ext_mcp_env["NXTFLOW_VICTORIALOGS_USERNAME"]["valueFrom"]["secretKeyRef"]["name"] == "extvl-nxtflow-backend-auth"
+    assert ext_mcp_env["NXTFLOW_VICTORIALOGS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "extvl-nxtflow-backend-auth"
+    assert ext_mcp_env["NXTFLOW_VICTORIALOGS_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "extvl-nxtflow-backend-auth"
+    assert ext_mcp_env["NXTFLOW_TLS_VERIFY"]["value"] == "/etc/nxtflow/ca/ca.crt"
+    assert any(v["name"] == "external-backend-ca" for v in ext_mcp["spec"]["template"]["spec"]["volumes"])
+
+    ext_dash_cm = next(d for d in ext_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "extvl-nxtflow-dashboard")
+    ext_dash = json.loads(ext_dash_cm["data"]["nxtflow-overview-victorialogs.json"])
+    ext_sankey = next(p for p in ext_dash["panels"] if p["id"] == 14)
+    assert ext_sankey["type"] == "netsage-sankey-panel"
+    assert 'job:="customvl"' in ext_sankey["targets"][0]["expr"]
+
+
+def test_helm_clickhouse_standalone_and_external() -> None:
+    # 1. Standalone ClickHouse
+    ch_docs = _render_chart("ch", "-f", str(EXAMPLES_DIR / "values-clickhouse.yaml"))
+    ch_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in ch_docs}
+    assert ("StatefulSet", "ch-nxtflow-clickhouse") in ch_names
+    assert ("Service", "ch-nxtflow-clickhouse") in ch_names
+    assert ("PersistentVolumeClaim", "ch-nxtflow-clickhouse") in ch_names
+    assert not any(k == "StatefulSet" and n.endswith("-loki") for k, n in ch_names if n)
+    assert ("StatefulSet", "ch-nxtflow-victorialogs") not in ch_names
+
+    ch_sts = next(d for d in ch_docs if d.get("kind") == "StatefulSet" and d["metadata"]["name"] == "ch-nxtflow-clickhouse")
+    ch_c = ch_sts["spec"]["template"]["spec"]["containers"][0]
+    assert ch_c["image"] == "clickhouse/clickhouse-server:25.8-alpine"
+    assert {p["containerPort"] for p in ch_c["ports"]} == {8123, 9000}
+
+    graf_cm = next(d for d in ch_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "ch-grafana")
+    assert "grafana-clickhouse-datasource" in graf_cm["data"]["plugins"]
+    assert "volkovlabs-echarts-panel" in graf_cm["data"]["plugins"]
+
+    ds_cm = next(d for d in ch_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "ch-nxtflow-grafana-datasources")
+    ds_cfg = yaml.safe_load(ds_cm["data"]["nxtflow-datasources.yaml"])
+    ds_by_name = {d["name"]: d for d in ds_cfg["datasources"]}
+    ch_ds = ds_by_name["ClickHouse"]
+    assert ch_ds["type"] == "grafana-clickhouse-datasource"
+    assert ch_ds["uid"] == "clickhouse"
+    assert ch_ds["jsonData"]["host"] == "ch-nxtflow-clickhouse"
+    assert ch_ds["jsonData"]["port"] == 8123
+    assert ch_ds["jsonData"]["protocol"] == "http"
+    assert ch_ds["jsonData"]["defaultDatabase"] == "nxtflow"
+
+    dash_cm = next(d for d in ch_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "ch-nxtflow-dashboard")
+    parsed_dash = json.loads(dash_cm["data"]["nxtflow-overview-clickhouse.json"])
+    assert parsed_dash["panels"][0]["datasource"]["uid"] == "clickhouse"
+
+    enr_cm = next(d for d in ch_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "ch-nxtflow-enricher")
+    enr_cfg = yaml.safe_load(enr_cm["data"]["enricher.yaml"])
+    assert enr_cfg["shipper"]["backend"] == "clickhouse"
+    assert enr_cfg["shipper"]["clickhouse"]["url"] == "http://ch-nxtflow-clickhouse:8123"
+    assert enr_cfg["shipper"]["clickhouse"]["database"] == "nxtflow"
+    assert enr_cfg["shipper"]["clickhouse"]["table"] == "flows"
+    assert enr_cfg["shipper"]["clickhouse"]["ttlDays"] == 7
+
+    col_dep = next(d for d in ch_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "ch-nxtflow-collector")
+    enr_c = next(c for c in col_dep["spec"]["template"]["spec"]["containers"] if c["name"] == "enricher")
+    enr_env = {e["name"]: e.get("value") for e in enr_c["env"]}
+    assert enr_env["NXTFLOW_BACKEND"] == "clickhouse"
+    assert enr_env["NXTFLOW_CLICKHOUSE_URL"] == "http://ch-nxtflow-clickhouse:8123"
+    assert enr_env["NXTFLOW_CLICKHOUSE_DATABASE"] == "nxtflow"
+    assert enr_env["NXTFLOW_CLICKHOUSE_TABLE"] == "flows"
+    assert enr_env["NXTFLOW_CLICKHOUSE_TTL_DAYS"] == "7"
+    assert enr_env["NXTFLOW_CLICKHOUSE_USERNAME"] == "default"
+
+    mcp_dep = next(d for d in ch_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "ch-nxtflow-mcp")
+    mcp_env = {e["name"]: e.get("value") for e in mcp_dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert mcp_env["NXTFLOW_BACKEND"] == "clickhouse"
+    assert mcp_env["NXTFLOW_CLICKHOUSE_URL"] == "http://ch-nxtflow-clickhouse:8123"
+
+    # Persistence toggle
+    ch_nopvc = _render_chart("ch", "-f", str(EXAMPLES_DIR / "values-clickhouse.yaml"), "--set", "clickhouse.persistence.enabled=false")
+    assert not any(d.get("kind") == "PersistentVolumeClaim" and d["metadata"]["name"] == "ch-nxtflow-clickhouse" for d in ch_nopvc)
+
+    # 2. External ClickHouse with custom DB/table/TTL, auth, TLS skip verify, and NetSage Sankey
+    ext_docs = _render_chart(
+        "extch",
+        "--set", "tags.standalone=false",
+        "--set", "storage.backend=clickhouse",
+        "--set", "externalClickHouse.url=https://ch.example.com:8443",
+        "--set", "externalClickHouse.database=netflow_db",
+        "--set", "externalClickHouse.table=records",
+        "--set", "externalClickHouse.ttlDays=30",
+        "--set", "externalClickHouse.auth.username=writer",
+        "--set", "externalClickHouse.auth.password=pw123",
+        "--set", "externalClickHouse.tls.insecureSkipVerify=true",
+        "--set", "grafana.dashboardConfigMap.enabled=true",
+        "--set", "grafana.sankey.engine=netsage",
+        "--set", "collector.job=customch",
+    )
+    ext_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in ext_docs}
+    assert ("StatefulSet", "extch-nxtflow-clickhouse") not in ext_names
+    assert ("Secret", "extch-nxtflow-backend-auth") in ext_names
+
+    ext_mcp = next(d for d in ext_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "extch-nxtflow-mcp")
+    ext_mcp_env = {e["name"]: e for e in ext_mcp["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert ext_mcp_env["NXTFLOW_CLICKHOUSE_URL"]["value"] == "https://ch.example.com:8443"
+    assert ext_mcp_env["NXTFLOW_CLICKHOUSE_DATABASE"]["value"] == "netflow_db"
+    assert ext_mcp_env["NXTFLOW_CLICKHOUSE_TABLE"]["value"] == "records"
+    assert ext_mcp_env["NXTFLOW_CLICKHOUSE_TTL_DAYS"]["value"] == "30"
+    assert ext_mcp_env["NXTFLOW_CLICKHOUSE_USERNAME"]["valueFrom"]["secretKeyRef"]["name"] == "extch-nxtflow-backend-auth"
+    assert ext_mcp_env["NXTFLOW_CLICKHOUSE_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "extch-nxtflow-backend-auth"
+    assert ext_mcp_env["NXTFLOW_TLS_VERIFY"]["value"] == "false"
+
+    ext_dash_cm = next(d for d in ext_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "extch-nxtflow-dashboard")
+    ext_dash = json.loads(ext_dash_cm["data"]["nxtflow-overview-clickhouse.json"])
+    ext_sankey = next(p for p in ext_dash["panels"] if p["id"] == 14)
+    assert ext_sankey["type"] == "netsage-sankey-panel"
+    assert "netflow_db.records" in ext_sankey["targets"][0]["rawSql"]
+    assert "job = 'customch'" in ext_sankey["targets"][0]["rawSql"]
