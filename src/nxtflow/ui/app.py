@@ -25,6 +25,8 @@ T = TypeVar("T")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 INDEX_HTML_PATH = STATIC_DIR / "index.html"
+FAVICON_SVG_PATH = STATIC_DIR / "favicon.svg"
+FAVICON_PNG_PATH = STATIC_DIR / "favicon.png"
 DEFAULT_UI_HOST = "127.0.0.1"
 DEFAULT_UI_PORT = 8080
 
@@ -124,6 +126,24 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
             return JSONResponse({"error": "UI static bundle not found"}, status_code=404)
         html = INDEX_HTML_PATH.read_text(encoding="utf-8")
         return HTMLResponse(html, media_type="text/html; charset=utf-8")
+
+    async def favicon_svg(_request: Request) -> Response:
+        if not FAVICON_SVG_PATH.is_file():
+            return JSONResponse({"error": "Favicon not found"}, status_code=404)
+        return Response(
+            content=FAVICON_SVG_PATH.read_bytes(),
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    async def favicon_ico(_request: Request) -> Response:
+        if not FAVICON_PNG_PATH.is_file():
+            return JSONResponse({"error": "Favicon not found"}, status_code=404)
+        return Response(
+            content=FAVICON_PNG_PATH.read_bytes(),
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     async def healthz(_request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok", "service": "nxtflow-ui", "backend": cfg.backend})
@@ -282,6 +302,8 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
 
     routes = [
         Route("/", index, methods=["GET"]),
+        Route("/favicon.svg", favicon_svg, methods=["GET"]),
+        Route("/favicon.ico", favicon_ico, methods=["GET"]),
         Route("/healthz", healthz, methods=["GET"]),
         Route("/api/status", api_status, methods=["GET"]),
         Route("/api/summary", api_summary, methods=["GET"]),

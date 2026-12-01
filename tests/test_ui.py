@@ -78,15 +78,29 @@ def test_ui_serves_html_and_healthz_across_backends() -> None:
         assert "echarts@5" in html_resp.text
         assert "explorer-sort-toggle" in html_resp.text
         assert "drawer-ips" in html_resp.text
+        assert 'href="/favicon.svg"' in html_resp.text
+        assert 'href="/favicon.ico"' in html_resp.text
         assert ".innerHTML" not in html_resp.text
+
+        fav_svg = client.get("/favicon.svg")
+        assert fav_svg.status_code == 200
+        assert fav_svg.headers["content-type"].startswith("image/svg+xml")
+        assert b"<svg" in fav_svg.content
+
+        fav_ico = client.get("/favicon.ico")
+        assert fav_ico.status_code == 200
+        assert fav_ico.headers["content-type"].startswith("image/png")
+        assert fav_ico.content[:8] == b"\x89PNG\r\n\x1a\n"
 
         health = client.get("/healthz")
         assert health.status_code == 200
         assert health.json() == {"status": "ok", "service": "nxtflow-ui", "backend": backend}
 
-    # Verify package resource static/index.html is discoverable via importlib.resources
-    static_file = resources.files("nxtflow.ui").joinpath("static", "index.html")
-    assert static_file.is_file()
+    # Verify package resource static files are discoverable via importlib.resources
+    static_dir = resources.files("nxtflow.ui").joinpath("static")
+    assert static_dir.joinpath("index.html").is_file()
+    assert static_dir.joinpath("favicon.svg").is_file()
+    assert static_dir.joinpath("favicon.png").is_file()
 
 
 def test_ui_all_api_endpoints_and_cache_control() -> None:

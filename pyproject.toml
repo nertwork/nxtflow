@@ -36,7 +36,7 @@ nxtflow-ui = "nxtflow.ui.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-nxtflow = ["ui/static/*.html"]
+nxtflow = ["ui/static/*.html", "ui/static/*.svg", "ui/static/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>nxtflow — Interactive NetFlow Telemetry</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" href="/favicon.ico" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" defer></script>
   <style>
     :root {
@@ -708,6 +710,7 @@
     /* Tables */
     .table-scroll {
       overflow-x: auto;
+      max-width: 100%;
     }
 
     table {
@@ -783,7 +786,7 @@
     .nat-pill {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: 0;
       padding: 1px 6px;
       border-radius: 5px;
       font-family: var(--mono);
@@ -965,6 +968,7 @@
       transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
       display: flex;
       flex-direction: column;
+      overflow: hidden;
       box-shadow: var(--shadow);
     }
     .drawer.open { transform: translateX(0); }
@@ -977,9 +981,11 @@
       justify-content: space-between;
       gap: 12px;
       background: var(--card);
+      flex-shrink: 0;
     }
 
     .drawer-title-wrap {
+      flex: 1;
       min-width: 0;
       display: flex;
       flex-direction: column;
@@ -1003,16 +1009,23 @@
 
     .drawer-body {
       flex: 1;
+      min-height: 0;
       overflow-y: auto;
+      overflow-x: hidden;
       padding: 16px 18px 28px;
       display: flex;
       flex-direction: column;
       gap: 16px;
     }
 
+    .drawer-body > * {
+      flex-shrink: 0;
+      min-width: 0;
+    }
+
     .drawer-kpis {
       display: grid;
-      grid-template-columns: repeat(4, minmax(110px, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px;
     }
 
@@ -1025,6 +1038,7 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 10px 12px;
+      min-width: 0;
     }
 
     .mini-kpi-label {
@@ -1043,11 +1057,21 @@
 
     .drawer-subgrid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 12px;
+    }
+    .drawer-subgrid > * {
+      min-width: 0;
+    }
+    .drawer .host-flow-line {
+      max-width: 100%;
+    }
+    .drawer .link-host {
+      max-width: 240px;
     }
     @media (max-width: 680px) {
       .drawer-subgrid { grid-template-columns: 1fr; }
+      .drawer .link-host { max-width: 170px; }
     }
 
     .pill-tags {
@@ -1423,7 +1447,7 @@
           <div class="panel-title">Host Traffic Flow Sankey</div>
           <span class="panel-sub mono" id="drawer-sankey-scope">Inbound → Host → Outbound · Click peer to pivot</span>
         </div>
-        <div id="drawer-sankey-chart" style="width:100%;height:260px;"></div>
+        <div id="drawer-sankey-chart" style="width:100%;height:290px;"></div>
         <div id="drawer-sankey-empty" class="empty-state" style="display:none;">No session flow pairs available for Sankey view.</div>
       </div>
 
@@ -1511,6 +1535,7 @@
         sankeyChart: null,
         hostSankeyChart: null,
         inflight: false,
+        drawerReqId: 0,
       };
 
       const $ = (id) => document.getElementById(id);
@@ -1627,7 +1652,7 @@
         const mainLine = el("div", { class: "host-flow-line" });
         if (nat) {
           mainLine.appendChild(
-            el("span", { class: "nat-pill", title: `Correlated from WAN NAT (${nat})` }, "(via ", hostButton(nat), ") →")
+            el("span", { class: "nat-pill", title: `Correlated from WAN NAT (${nat})` }, "(via\u00a0", hostButton(nat), ")\u00a0→")
           );
         }
         mainLine.appendChild(hostButton(label, ip && ip !== label ? `${label} (${ip})` : label));
@@ -2032,7 +2057,7 @@
         }
 
         const nodeMap = new Map();
-        const links = [];
+        const linkMap = new Map();
         for (const item of topSlice) {
           const src = String(item.src || "?");
           const dst = String(item.dst || "?");
@@ -2054,15 +2079,24 @@
               itemStyle: { color: "#8b5cf6", borderColor: "#7c3aed" },
             });
           }
-          links.push({
-            source: srcId,
-            target: dstId,
-            value: Math.max(1, Number(item.bytes || 0)),
-            rawSrc: src,
-            rawDst: dst,
-            sharePct: item.share_pct,
-          });
+          const linkKey = `${srcId}\0${dstId}`;
+          const existing = linkMap.get(linkKey);
+          const bytesVal = Math.max(1, Number(item.bytes || 0));
+          if (existing) {
+            existing.value += bytesVal;
+            existing.sharePct = Number(existing.sharePct || 0) + Number(item.share_pct || 0);
+          } else {
+            linkMap.set(linkKey, {
+              source: srcId,
+              target: dstId,
+              value: bytesVal,
+              rawSrc: src,
+              rawDst: dst,
+              sharePct: item.share_pct,
+            });
+          }
         }
+        const links = Array.from(linkMap.values());
 
         state.sankeyChart.setOption({
           backgroundColor: "transparent",
@@ -2102,6 +2136,9 @@
               color: "#e6edf7",
               fontFamily: "JetBrains Mono, monospace",
               fontSize: 11,
+              width: 155,
+              overflow: "truncate",
+              ellipsis: "...",
               formatter: (p) => (p.data && p.data.rawHost ? p.data.rawHost : p.name),
             },
           }],
@@ -2257,17 +2294,26 @@
         $("btn-refresh").classList.add("spinning");
         clearError();
         try {
+          const tasks = [];
           if (state.tab === "overview") {
-            await loadOverview();
+            tasks.push(loadOverview());
           } else if (state.tab === "explorer") {
-            const st = await apiGet("/api/status", { range: state.range });
-            renderStatus(st);
-            await loadExplorer();
+            tasks.push((async () => {
+              const st = await apiGet("/api/status", { range: state.range });
+              renderStatus(st);
+              await loadExplorer();
+            })());
           } else if (state.tab === "directory") {
-            const st = await apiGet("/api/status", { range: state.range });
-            renderStatus(st);
-            await loadDirectory();
+            tasks.push((async () => {
+              const st = await apiGet("/api/status", { range: state.range });
+              renderStatus(st);
+              await loadDirectory();
+            })());
           }
+          if (state.host && $("host-drawer").classList.contains("open")) {
+            tasks.push(openHostDrawer(state.host, false, true));
+          }
+          await Promise.all(tasks);
           const now = new Date();
           $("last-updated").textContent = now.toTimeString().slice(0, 8);
         } catch (err) {
@@ -2397,6 +2443,8 @@
               searchConversation(params.data.rawSrc, params.data.rawDst);
             }
           });
+        } else {
+          state.hostSankeyChart.resize();
         }
 
         state.hostSankeyChart.setOption({
@@ -2423,7 +2471,7 @@
             top: 12,
             bottom: 12,
             nodeWidth: 12,
-            nodeGap: 8,
+            nodeGap: 11,
             draggable: false,
             emphasis: { focus: "adjacency" },
             data: Array.from(nodeMap.values()),
@@ -2433,6 +2481,9 @@
               color: "#e6edf7",
               fontFamily: "JetBrains Mono, monospace",
               fontSize: 10.5,
+              width: 126,
+              overflow: "truncate",
+              ellipsis: "...",
               formatter: (p) => (p.data && p.data.rawHost ? p.data.rawHost : p.name),
             },
           }],
@@ -2443,31 +2494,35 @@
         });
       }
 
-      async function openHostDrawer(targetHost, pushHistory = false) {
+      async function openHostDrawer(targetHost, pushHistory = false, silent = false) {
         const cleaned = String(targetHost || "").trim();
         if (!cleaned) return;
         if (pushHistory && state.host && state.host !== cleaned) {
           state.hostHistory.push(state.host);
         }
         state.host = cleaned;
+        const reqId = ++state.drawerReqId;
         syncUrlState();
 
         $("drawer-back-btn").style.display = state.hostHistory.length ? "inline-flex" : "none";
         $("drawer-host-title").textContent = cleaned;
-        $("drawer-host-meta").textContent = `Range: ${state.range} · Site: ${state.site || "all"} · Loading...`;
-        $("drawer-flows").textContent = "—";
-        $("drawer-bytes").textContent = "—";
-        $("drawer-sites").replaceChildren();
-        $("drawer-dirs").replaceChildren();
-        $("drawer-ips-count").textContent = "0 IPs";
-        $("drawer-ips").replaceChildren(el("span", { class: "panel-sub", text: "Loading observed IPs..." }));
-        $("drawer-sankey-chart").style.display = "none";
-        $("drawer-sankey-empty").style.display = "none";
-        $("drawer-peers").replaceChildren(el("div", { class: "empty-state", text: "Loading peers..." }));
-        $("drawer-ports").replaceChildren(el("div", { class: "empty-state", text: "Loading ports..." }));
-        $("drawer-sessions-tbody").replaceChildren(
-          el("tr", null, el("td", { colspan: "7", class: "empty-state", text: "Loading active sessions..." }))
-        );
+
+        if (!silent) {
+          $("drawer-host-meta").textContent = `Range: ${state.range} · Site: ${state.site || "all"} · Loading...`;
+          $("drawer-flows").textContent = "—";
+          $("drawer-bytes").textContent = "—";
+          $("drawer-sites").replaceChildren();
+          $("drawer-dirs").replaceChildren();
+          $("drawer-ips-count").textContent = "0 IPs";
+          $("drawer-ips").replaceChildren(el("span", { class: "panel-sub", text: "Loading observed IPs..." }));
+          $("drawer-sankey-chart").style.display = "none";
+          $("drawer-sankey-empty").style.display = "none";
+          $("drawer-peers").replaceChildren(el("div", { class: "empty-state", text: "Loading peers..." }));
+          $("drawer-ports").replaceChildren(el("div", { class: "empty-state", text: "Loading ports..." }));
+          $("drawer-sessions-tbody").replaceChildren(
+            el("tr", null, el("td", { colspan: "7", class: "empty-state", text: "Loading active sessions..." }))
+          );
+        }
 
         $("drawer-backdrop").classList.add("open");
         $("host-drawer").classList.add("open");
@@ -2478,10 +2533,12 @@
             apiGet("/api/host", { target: cleaned, range: state.range, site: state.site }),
             apiGet("/api/sessions", { target: cleaned, range: state.range, site: state.site, limit: 50 }),
           ]);
+          if (reqId !== state.drawerReqId || state.host !== cleaned) return;
 
+          const hostBytes = Number(hostData.bytes || 0);
           $("drawer-host-meta").textContent = `Range: ${state.range} · Site: ${state.site || "all"}`;
           $("drawer-flows").textContent = String(hostData.flows || 0);
-          $("drawer-bytes").textContent = fmtBytes(hostData.bytes || 0);
+          $("drawer-bytes").textContent = fmtBytes(hostBytes);
 
           const siteTags = Object.entries(hostData.sites || {}).map(([k, v]) =>
             el("span", { class: "kv-tag", text: `${k}: ${v}` })
@@ -2550,15 +2607,17 @@
             const maxPeer = Math.max(...peers.map((p) => Number(p.bytes || 0)), 1);
             $("drawer-peers").replaceChildren(
               ...peers.map((p, idx) => {
-                const w = Math.max(3, Math.round((Number(p.bytes || 0) / maxPeer) * 100));
+                const pBytes = Number(p.bytes || 0);
+                const w = Math.max(3, Math.round((pBytes / maxPeer) * 100));
+                const share = hostBytes > 0 ? fmtShare((pBytes / hostBytes) * 100) : "";
                 return el(
                   "div",
                   { class: "rank-row" },
                   el("div", { class: "rank-bar", style: `width:${w}%` }),
                   el("div", { class: "rank-idx", text: String(idx + 1) }),
                   el("div", { class: "rank-name" }, hostButton(p.name)),
-                  el("div", { class: "rank-bytes", text: fmtBytes(p.bytes) }),
-                  el("div", { class: "rank-share", text: "" })
+                  el("div", { class: "rank-bytes", text: fmtBytes(pBytes) }),
+                  el("div", { class: "rank-share", text: share })
                 );
               })
             );
@@ -2572,7 +2631,9 @@
             const maxPort = Math.max(...ports.map((p) => Number(p.bytes || 0)), 1);
             $("drawer-ports").replaceChildren(
               ...ports.map((p, idx) => {
-                const w = Math.max(3, Math.round((Number(p.bytes || 0) / maxPort) * 100));
+                const pBytes = Number(p.bytes || 0);
+                const w = Math.max(3, Math.round((pBytes / maxPort) * 100));
+                const share = hostBytes > 0 ? fmtShare((pBytes / hostBytes) * 100) : "";
                 const pStr = String(p.port ?? "?");
                 const svc = WELL_KNOWN_PORTS[pStr];
                 return el(
@@ -2581,8 +2642,8 @@
                   el("div", { class: "rank-bar port", style: `width:${w}%` }),
                   el("div", { class: "rank-idx", text: String(idx + 1) }),
                   el("div", { class: "rank-name" }, portButton(pStr), svc ? el("span", { class: "svc-tag", text: svc }) : null),
-                  el("div", { class: "rank-bytes", text: fmtBytes(p.bytes) }),
-                  el("div", { class: "rank-share", text: "" })
+                  el("div", { class: "rank-bytes", text: fmtBytes(pBytes) }),
+                  el("div", { class: "rank-share", text: share })
                 );
               })
             );
@@ -2619,6 +2680,7 @@
       function closeHostDrawer() {
         state.host = "";
         state.hostHistory = [];
+        state.drawerReqId++;
         syncUrlState();
         if (state.hostSankeyChart) {
           state.hostSankeyChart.dispose();
@@ -2634,7 +2696,6 @@
         syncControlsUi();
         syncUrlState();
         refreshAll();
-        if (state.host) openHostDrawer(state.host, false);
       }
 
       function selectDir(dir) {
@@ -2649,7 +2710,6 @@
         syncControlsUi();
         syncUrlState();
         refreshAll();
-        if (state.host) openHostDrawer(state.host, false);
       }
 
       function switchTab(tab) {
