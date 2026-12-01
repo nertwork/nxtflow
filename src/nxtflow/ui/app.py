@@ -243,14 +243,29 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
 
     async def api_search(request: Request) -> Response:
         async def _call() -> dict[str, Any]:
-            term = _clean_required_str(request.query_params.get("q"), "q")
+            term = _clean_optional_str(request.query_params.get("q"), "q") or ""
+            dir_val = _parse_dir_param(request)
+            peer_term = _clean_optional_str(request.query_params.get("peer"), "peer")
             range_str = _parse_range_param(request, default="15m")
             site_val = _parse_site_param(request)
             limit = _parse_limit_param(request, default=50, max_val=200)
             total, rows = await _run_backend(
-                lambda c: c.get_search_data(term=term, range_str=range_str, n=limit, site_val=site_val)
+                lambda c: c.get_search_data(
+                    term=term,
+                    range_str=range_str,
+                    n=limit,
+                    site_val=site_val,
+                    dir_val=dir_val,
+                    peer_term=peer_term,
+                )
             )
-            return {"term": term, "total_sampled": total, "flows": rows}
+            return {
+                "term": term,
+                "dir": dir_val,
+                "peer": peer_term,
+                "total_sampled": total,
+                "flows": rows,
+            }
 
         return await _handle_api(_call)
 

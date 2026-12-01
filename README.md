@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-9ece6a.svg" alt="License: MIT" /></a>
 </p>
 
-**`nxtflow`** is an open-source **NetFlow v5/v9, IPFIX, and sFlow** observability and AI-analysis platform for Docker Compose and Kubernetes. It pairs upstream [`netsampler/goflow2`](https://github.com/netsampler/goflow2) with a lightweight Python enricher (`nxtflow-enricher`), pluggable storage backends (**Grafana Loki**, **VictoriaLogs**, or **ClickHouse**), an 18-panel Grafana dashboard, a terminal CLI (`nxtflow`), and a read-only FastMCP server (`nxtflow-mcp`) so both engineers and AI coding assistants can query network traffic history in seconds.
+**`nxtflow`** is an open-source **NetFlow v5/v9, IPFIX, and sFlow** observability and AI-analysis platform for Docker Compose and Kubernetes. It pairs upstream [`netsampler/goflow2`](https://github.com/netsampler/goflow2) with a lightweight Python enricher (`nxtflow-enricher`), pluggable storage backends (**Grafana Loki**, **VictoriaLogs**, or **ClickHouse**), an interactive **Web UI (`nxtflow-ui`)**, a multi-panel **Grafana dashboard** with click-to-drill-down `Host & Flow Deep-Dive`, a terminal CLI (`nxtflow`), and a read-only FastMCP server (`nxtflow-mcp`) so both engineers and AI coding assistants can query network traffic history in seconds.
 
 ## Dashboard Preview
 
@@ -46,7 +46,8 @@ flowchart LR
   GoFlow2 --> Enricher["nxtflow-enricher<br/>Direction · Sampling · rDNS · NetBox<br/>:8081 HTTP/Health · :9090 Metrics"]
   Enricher -->|Direct gzip push or Alloy sidecar| Store["Storage Backend<br/>Loki (default) · VictoriaLogs · ClickHouse"]
   Enricher --> Prom["Prometheus<br/>ServiceMonitor & PrometheusRule"]
-  Store --> Grafana["Grafana Dashboard<br/>18 panels + Sankey"]
+  Store --> UI["nxtflow-ui<br/>Interactive Web Explorer & Host Drawer"]
+  Store --> Grafana["Grafana Dashboard<br/>Sankey · dataLinks · Host & Flow Deep-Dive"]
   Store --> CLI["nxtflow CLI"]
   Store --> MCP["nxtflow-mcp<br/>10 read-only FastMCP tools"]
 ```
@@ -76,6 +77,8 @@ flowchart LR
   - **Integrated (`tags.standalone=false`):** Plugs into your existing Loki, `kube-prometheus-stack` (`ServiceMonitor` + `PrometheusRule`), and Grafana sidecar (`grafana_dashboard: "1"`).
   - **Collector-Only (`examples/values-collector-only.yaml`):** Lightweight edge collector shipping flows from remote sites into a central Loki.
 - **5000-Series-Safe Loki Schema:** Writes only 3 bounded stream labels per site (`{job, site, dir}`) and protects port aggregations with `dst_port =~ '.{1,4}' | __error__=''`.
+- **5-Tuple Pre-NAT Reverse-Correlation (`enricher.classification.natCorrelation`):** Automatically correlates pre-NAT inbound router WAN flows (`external-cdn -> wan-gateway`) back to the originating internal host (`external-cdn -> (via wan-gateway) -> internal-host`) using a bounded TTL 5-tuple lookup table (`ttlSeconds: 600`, `maxEntries: 100000`) plus optional GoFlow2 `post_nat_dst_addr` fields.
+- **Interactive Web UI (`nxtflow-ui`) & Grafana Drill-Down:** Kentik/Netdata-style Starlette + ECharts web explorer (`docker compose --profile ui up -d` or Helm `ui.enabled=true`) featuring live direction/site/pair Flow Explorer, Host Deep-Dive drawer (observed IPs with `ipinfo.io` lookup, 3-tier Host Traffic Flow Sankey, and 5-tuple sessions), and Host Directory — alongside Grafana click-to-drill-down `dataLinks` targeting the `Host & Flow Deep-Dive` panel.
 - **7-Tier Host Resolution:** Combines `staticHosts`, custom `internalCidrs`, `wanIps`, optional NetBox IPAM sync, built-in public CDN/DNS CIDRs (`103` IPv4/IPv6 ranges), and a bounded LRU+TTL reverse DNS cache.
 - **AI-Native Telemetry (`nxtflow` CLI & `nxtflow-mcp`):** Query top talkers, top destinations, 5-tuple host sessions, ports, and flow search via terminal or any MCP client (`stdio` or `streamable-http`).
 
@@ -103,6 +106,7 @@ Or select a backend (`loki` default, `victorialogs`, or `clickhouse`) with the s
 
 Once running:
 - **Grafana Dashboard:** `http://localhost:${NXTFLOW_GRAFANA_PORT:-3000}/d/nxtflow-overview` (default login: `admin` / `nxtflow`)
+- **Interactive Web UI (`nxtflow-ui`, optional `--profile ui`):** `http://localhost:${NXTFLOW_UI_PORT:-8082}` (`docker compose --profile ui up -d nxtflow-ui`)
 - **Backend API:** Loki `http://localhost:${NXTFLOW_LOKI_PORT:-3100}` · VictoriaLogs `http://localhost:${NXTFLOW_VICTORIALOGS_PORT:-9428}` · ClickHouse `http://localhost:${NXTFLOW_CLICKHOUSE_PORT:-8123}`
 - **Prometheus UI:** `http://localhost:${NXTFLOW_PROMETHEUS_PORT:-9091}`
 - **MCP Endpoint:** `http://localhost:${NXTFLOW_MCP_PORT:-8000}/mcp`
@@ -166,7 +170,7 @@ helm install nxtflow-edge oci://ghcr.io/nertwork/charts/nxtflow \
 Every enriched flow record is tagged with bounded Loki stream labels `{job, site, dir}` so you can aggregate and filter multi-site traffic without cardinality explosion:
 
 1. **Site Label (`collector.site`):** Set a unique `collector.site` (for example `"us-east"`, `"branch-west"`, or `"lab"`) on each Helm release. New sites automatically appear in the Grafana `Site` dropdown and `nxtflow status`.
-2. **Direction Classification (`enricher.classification`):** Configure `localCidrs` (your internal subnets) and `wanIps` (your router public/WAN IPs) so traffic is accurately tagged as `up`, `down`, or `lan`.
+2. **Direction Classification & Pre-NAT Correlation (`enricher.classification`):** Configure `localCidrs` (your internal subnets) and `wanIps` (your router public/WAN IPs for that site) so traffic is accurately tagged as `up`, `down`, or `lan`, and keep `natCorrelation.enabled=true` so pre-NAT inbound WAN downloads resolve back to the internal LAN host.
 3. **Host & Service Aliases (`enricher.resolution`):** Map key IPs in `staticHosts` (such as `"192.168.1.1": "core-router"`), name internal subnets in `internalCidrs`, or enable `enricher.netbox.enabled=true` to sync IPAM hostnames automatically.
 
 ---

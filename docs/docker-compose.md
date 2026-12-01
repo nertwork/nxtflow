@@ -30,7 +30,17 @@ What those commands do:
 2. `./scripts/up.sh [--backend loki|victorialogs|clickhouse] [--demo]` starts the core stack and selected backend profile plus the `--profile demo` synthetic NetFlow v9 generator so your dashboard populates immediately.
 3. `./scripts/verify-stack.sh [--backend loki|victorialogs|clickhouse]` waits for backend, Prometheus, Enricher, MCP, and Grafana health endpoints, verifies Grafana datasource/dashboard provisioning, sends a test NetFlow v9 burst, confirms `{job="nxtflow", site="default"}` records in the active backend, and prints a live CLI summary.
 
-Open Grafana at **`http://localhost:3000/d/nxtflow-overview`** (default credentials: `admin` / `nxtflow`, or your customized `NXTFLOW_GRAFANA_PORT` / `NXTFLOW_GRAFANA_ADMIN_USER`).
+Open Grafana at **`http://localhost:3000/d/nxtflow-overview`** (default credentials: `admin` / `nxtflow`, or your customized `NXTFLOW_GRAFANA_PORT` / `NXTFLOW_GRAFANA_ADMIN_USER`). Click any source, destination, or port in Grafana to drill into the **`Host & Flow Deep-Dive`** panel via `dataLinks`.
+
+### Optional Interactive Web UI (`nxtflow-ui`, `--profile ui`)
+
+Launch the Kentik/Netdata-style interactive web explorer alongside your stack:
+
+```bash
+docker compose --profile ui up -d nxtflow-ui
+```
+
+Open **`http://localhost:8082`** (`NXTFLOW_UI_PORT`) for live site/direction/pair filtering in **Flow Explorer** (with `Recent` / `Largest` sorting, `via <nat_dst>` NAT correlation pills, and service port tags), an ECharts Sankey overview, **Host Directory**, and a slide-over **Host Deep-Dive** drawer (observed IPs with `ipinfo.io` lookup, 3-tier Host Traffic Flow Sankey, and 5-tuple sessions).
 
 > **Shortcut `Makefile` targets:** `make up`, `make up-demo`, `make up-victorialogs`, `make up-clickhouse`, `make verify`, `make verify-victorialogs`, `make verify-clickhouse`, `make demo`, `make logs`, `make ps`, and `make down` wrap the same Docker Compose workflow.
 
@@ -80,8 +90,9 @@ flowchart LR
   GoFlow2 -->|goflow2-buffer volume| Enricher["nxtflow-enricher<br/>Direction · Sampling · rDNS · NetBox<br/>:8081 HTTP/Health · :9090 Metrics"]
   Enricher -->|loki / victorialogs / clickhouse| Store["Active Storage Backend<br/>Loki 3.7.10 · VictoriaLogs v1.24.0 · ClickHouse 25.8"]
   Enricher -->|/metrics| Prom["Prometheus v3.16.0<br/>scrapes enricher & goflow2"]
-  Store --> Grafana["Grafana 13.3.1<br/>Auto-provisioned 18-panel dashboard"]
+  Store --> Grafana["Grafana 13.3.1<br/>dataLinks + Host & Flow Deep-Dive"]
   Prom --> Grafana
+  Store --> UI["nxtflow-ui (--profile ui)<br/>:8082 Interactive Flow Explorer"]
   Store --> MCP["nxtflow-mcp<br/>:8000/mcp streamable-http"]
 ```
 
@@ -89,12 +100,13 @@ flowchart LR
 |---|---|---|
 | `init-volumes` | `busybox:1.37` | Initializes ownership on `goflow2-buffer`, `loki-data`, `prometheus-data`, `grafana-data` |
 | `goflow2` | `netsampler/goflow2:v2.2.7` | Listens on UDP `:2055` (NetFlow/IPFIX) and `:6343` (sFlow) and writes JSONL to `goflow2-buffer` |
-| `enricher` | `ghcr.io/nertwork/nxtflow-enricher` | Tails `raw.jsonl`, classifies `up`/`down`/`lan`, resolves hostnames, pushes gzip batches to active backend |
+| `enricher` | `ghcr.io/nertwork/nxtflow-enricher` | Tails `raw.jsonl`, classifies `up`/`down`/`lan`, correlates pre-NAT WAN downloads, resolves hostnames, pushes gzip batches |
 | `loki` | `grafana/loki:3.7.10` | Default backend: SingleBinary TSDB v13 log store with bounded `{job, site, dir}` streams |
 | `victorialogs` | `victoriametrics/victoria-logs:v1.24.0-victorialogs` | Optional `--profile victorialogs` high-cardinality log/flow store (`:9428`) |
 | `clickhouse` | `clickhouse/clickhouse-server:25.8-alpine` | Optional `--profile clickhouse` columnar `MergeTree` SQL store (`:8123`, `nxtflow.flows`) |
 | `prometheus` | `quay.io/prometheus/prometheus:v3.16.0` | Scrapes `enricher:9090` (`service="nxtflow-metrics"`) and `goflow2:8080` for collector health panels |
 | `grafana` | `grafana/grafana:13.3.1` | Installs required plugins (`volkovlabs-echarts-panel` + backend plugin), provisions active datasource + dashboard |
+| `nxtflow-ui` | `ghcr.io/nertwork/nxtflow-mcp` | Optional `--profile ui` interactive Starlette + ECharts telemetry web UI (`:8082` -> `:8080`, `/healthz`) |
 | `nxtflow-mcp` | `ghcr.io/nertwork/nxtflow-mcp` | Read-only FastMCP server over `streamable-http` (`:8000/mcp`, `/healthz`) and CLI container |
 | `demo-generator` | `ghcr.io/nertwork/nxtflow-enricher` | Optional `--profile demo` service sending synthetic NetFlow v9 traffic every `2s` |
 
@@ -168,6 +180,7 @@ flowchart LR
 | `NXTFLOW_ENRICHER_METRICS_PORT` | `9090` | Host HTTP port for Enricher `/metrics` |
 | `NXTFLOW_GOFLOW2_METRICS_PORT` | `8080` | Host HTTP port for GoFlow2 `/metrics` |
 | `NXTFLOW_MCP_PORT` | `8000` | Host HTTP port for `nxtflow-mcp` (`/mcp` and `/healthz`) |
+| `NXTFLOW_UI_PORT` | `8082` | Host HTTP port for `nxtflow-ui` interactive web UI (`--profile ui`) |
 | `NXTFLOW_GRAFANA_ADMIN_USER` | `admin` | Initial Grafana administrator username |
 | `NXTFLOW_GRAFANA_ADMIN_PASSWORD` | `nxtflow` | Initial Grafana administrator password |
 | `NXTFLOW_GRAFANA_ANONYMOUS_ENABLED` | `false` | Allow unauthenticated read-only `Viewer` access in Grafana |

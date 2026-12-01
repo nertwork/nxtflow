@@ -356,6 +356,9 @@ class EnricherConfig:
     wan_ips: list[str] = field(default_factory=list)
     internal_cidrs: list[dict[str, str]] = field(default_factory=list)
     excluded_hosts: list[str] = field(default_factory=list)
+    nat_correlation_enabled: bool = True
+    nat_ttl_seconds: float = 600.0
+    nat_max_entries: int = 100000
 
     static_hosts: dict[str, str] = field(default_factory=dict)
     services: dict[str, str] = field(default_factory=dict)
@@ -437,6 +440,8 @@ class EnricherConfig:
         self.netbox_timeout_seconds = max(0.1, float(self.netbox_timeout_seconds))
         self.rdns_timeout_seconds = max(0.05, float(self.rdns_timeout_seconds))
         self.rdns_max_entries = max(1, int(self.rdns_max_entries))
+        self.nat_ttl_seconds = max(0.01, float(self.nat_ttl_seconds))
+        self.nat_max_entries = max(1, int(self.nat_max_entries))
         if self.max_decompressed_bytes is not None:
             self.max_decompressed_bytes = max(0, int(self.max_decompressed_bytes))
         self.netbox_token = validate_header_value(self.netbox_token, "netbox_token")
@@ -566,6 +571,13 @@ def load_enricher_config(
                 cfg.excluded_hosts = [
                     str(h).strip() for h in classification["excludedHosts"] if h is not None and str(h).strip()
                 ]
+            nat_corr = classification.get("natCorrelation") or {}
+            if isinstance(nat_corr, dict):
+                cfg.nat_correlation_enabled = _parse_bool(nat_corr.get("enabled"), cfg.nat_correlation_enabled)
+                if nat_corr.get("ttlSeconds") is not None:
+                    cfg.nat_ttl_seconds = float(nat_corr["ttlSeconds"])
+                if nat_corr.get("maxEntries") is not None:
+                    cfg.nat_max_entries = int(nat_corr["maxEntries"])
 
         resolution = data.get("resolution") or {}
         if isinstance(resolution, dict):
@@ -779,6 +791,10 @@ def load_enricher_config(
         cfg.netbox_token = os.environ["NXTFLOW_NETBOX_TOKEN"].strip()
     if "NXTFLOW_NETBOX_TLS_VERIFY" in os.environ:
         cfg.netbox_tls_verify = parse_tls_verify(os.environ["NXTFLOW_NETBOX_TLS_VERIFY"])
+    if "NXTFLOW_NAT_CORRELATION_ENABLED" in os.environ:
+        cfg.nat_correlation_enabled = _parse_bool(
+            os.environ["NXTFLOW_NAT_CORRELATION_ENABLED"], cfg.nat_correlation_enabled
+        )
 
     for key, val in overrides.items():
         if val is not None and hasattr(cfg, key):
@@ -856,6 +872,11 @@ class EnricherMetrics:
         self.netbox_sync_errors = Counter(
             "nxtflow_netbox_sync_errors",
             "Total NetBox IPAM sync errors",
+            registry=self.registry,
+        )
+        self.nat_correlated_flows = Counter(
+            "nxtflow_nat_correlated_flows",
+            "Total inbound WAN flows correlated back to private LAN hosts",
             registry=self.registry,
         )
 
@@ -1362,6 +1383,8 @@ class LokiShipper:
             }
             if rec.get("sampler_address"):
                 entry["sampler_address"] = str(rec["sampler_address"])
+            if rec.get("nat_dst"):
+                entry["nat_dst"] = str(rec["nat_dst"])
             lines.append(json.dumps(entry, separators=(",", ":")))
 
         ndjson_bytes = ("\n".join(lines) + "\n").encode("utf-8")
@@ -1537,6 +1560,8 @@ class EnricherPipeline:
         self._internal_cidrs = _parse_named_cidrs(self.cfg.internal_cidrs)
         self._extra_cidrs = _parse_named_cidrs(self.cfg.extra_cidrs)
         self._excluded_hosts = set(self.cfg.excluded_hosts)
+        self._nat_lock = threading.Lock()
+        self._nat_table: OrderedDict[tuple[str, int, int, str], tuple[str, float]] = OrderedDict()
 
         self._ready = threading.Event()
         self._stop_event = threading.Event()
@@ -1557,6 +1582,16 @@ class EnricherPipeline:
             return 0
         return int(self._metrics_server.server_address[1])
 
+    def _is_wan_ip(self, ip: str) -> bool:
+        if not ip:
+            return False
+        if ip in self._wan_ips:
+            return True
+        try:
+            return str(ipaddress.ip_address(ip)) in self._wan_ips
+        except ValueError:
+            return False
+
     def is_local_ip(self, ip: str) -> bool:
         if not ip:
             return False
@@ -1569,6 +1604,51 @@ class EnricherPipeline:
         if addr.is_loopback:
             return True
         return any(addr in net for net in self._local_nets)
+
+    def is_private_local_ip(self, ip: str) -> bool:
+        """Return True when ip is a local/loopback address and NOT a configured WAN IP."""
+        return self.is_local_ip(ip) and not self._is_wan_ip(ip)
+
+    def _nat_put(self, remote_ip: str, remote_port: int, local_port: int, proto: str, local_ip: str) -> None:
+        key = (remote_ip, remote_port, local_port, proto)
+        expires_at = time.monotonic() + self.cfg.nat_ttl_seconds
+        with self._nat_lock:
+            if key in self._nat_table:
+                self._nat_table.move_to_end(key)
+            self._nat_table[key] = (local_ip, expires_at)
+            while len(self._nat_table) > self.cfg.nat_max_entries:
+                self._nat_table.popitem(last=False)
+
+    def _nat_lookup(self, remote_ip: str, remote_port: int, local_port: int, proto: str) -> str | None:
+        key = (remote_ip, remote_port, local_port, proto)
+        now = time.monotonic()
+        with self._nat_lock:
+            item = self._nat_table.get(key)
+            if item is None:
+                return None
+            local_ip, expires_at = item
+            if now >= expires_at:
+                del self._nat_table[key]
+                return None
+            self._nat_table.move_to_end(key)
+            return local_ip
+
+    def _register_outbound_nat(self, flow: dict[str, Any]) -> None:
+        src_addr = str(flow.get("src_addr", "") or "").strip()
+        dst_addr = str(flow.get("dst_addr", "") or "").strip()
+        if not src_addr or not dst_addr:
+            return
+        if not self.is_private_local_ip(src_addr) or self.is_local_ip(dst_addr):
+            return
+        try:
+            src_port = _to_nonneg_int(flow.get("src_port"), "src_port")
+            dst_port = _to_nonneg_int(flow.get("dst_port"), "dst_port")
+        except (ValueError, TypeError, OverflowError):
+            return
+        if src_port <= 0 or dst_port <= 0:
+            return
+        proto = normalize_proto(flow.get("proto", ""))
+        self._nat_put(dst_addr, dst_port, src_port, proto, src_addr)
 
     def classify_direction(self, src_ip: str, dst_ip: str) -> str:
         src_local = self.is_local_ip(src_ip)
@@ -1633,15 +1713,10 @@ class EnricherPipeline:
         return ip
 
     def enrich_flow(self, flow: dict[str, Any]) -> dict[str, Any] | None:
-        """Transform a raw GoFlow2 flow dict into the 11-field nxtflow JSON schema."""
+        """Transform a raw GoFlow2 flow dict into the enriched nxtflow JSON schema."""
         src_addr = str(flow.get("src_addr", "") or "").strip()
         dst_addr = str(flow.get("dst_addr", "") or "").strip()
         if not src_addr or not dst_addr:
-            return None
-
-        src_host = self.resolve_host(src_addr)
-        dst_host = self.resolve_host(dst_addr)
-        if src_host in self._excluded_hosts or dst_host in self._excluded_hosts:
             return None
 
         raw_bytes = _to_nonneg_int(flow.get("bytes"), "bytes")
@@ -1657,6 +1732,32 @@ class EnricherPipeline:
         proto = normalize_proto(flow.get("proto", ""))
         src_port = _to_nonneg_int(flow.get("src_port"), "src_port")
         dst_port = _to_nonneg_int(flow.get("dst_port"), "dst_port")
+
+        nat_dst: str | None = None
+        if self.cfg.nat_correlation_enabled:
+            if (
+                self.is_private_local_ip(src_addr)
+                and not self.is_local_ip(dst_addr)
+                and src_port > 0
+                and dst_port > 0
+            ):
+                self._nat_put(dst_addr, dst_port, src_port, proto, src_addr)
+            elif self._is_wan_ip(dst_addr) and not self.is_local_ip(src_addr):
+                matched_local_ip: str | None = None
+                post_nat_dst = str(flow.get("post_nat_dst_addr", "") or "").strip()
+                if post_nat_dst and self.is_private_local_ip(post_nat_dst):
+                    matched_local_ip = post_nat_dst
+                elif src_port > 0 and dst_port > 0:
+                    matched_local_ip = self._nat_lookup(src_addr, src_port, dst_port, proto)
+                if matched_local_ip:
+                    nat_dst = self.resolve_host(dst_addr)
+                    dst_addr = matched_local_ip
+
+        src_host = self.resolve_host(src_addr)
+        dst_host = self.resolve_host(dst_addr)
+        if src_host in self._excluded_hosts or dst_host in self._excluded_hosts:
+            return None
+
         direction = self.classify_direction(src_addr, dst_addr)
 
         enriched: dict[str, Any] = {
@@ -1672,6 +1773,9 @@ class EnricherPipeline:
             "dir": direction,
             "site": self.cfg.site,
         }
+        if nat_dst:
+            enriched["nat_dst"] = nat_dst
+            self.metrics.nat_correlated_flows.inc()
         if self.cfg.include_sampler_label and flow.get("sampler_address"):
             enriched["sampler_address"] = str(flow["sampler_address"])
 
@@ -1684,6 +1788,10 @@ class EnricherPipeline:
         accepted = 0
         errors = 0
         now_ns = time.time_ns()
+        if self.cfg.nat_correlation_enabled:
+            for raw in records:
+                if isinstance(raw, dict):
+                    self._register_outbound_nat(raw)
         for raw in records:
             try:
                 enriched = self.enrich_flow(raw)
@@ -1699,9 +1807,10 @@ class EnricherPipeline:
                     parsed_ts = int(raw_ts)
                     if parsed_ts > 0:
                         ts_ns = parsed_ts
-            except (ValueError, TypeError, OverflowError):
+            except (ValueError, TypeError, OverflowError) as exc:
                 errors += 1
                 self.metrics.dropped_flows.inc()
+                LOGGER.warning("Dropped flow during enrichment: %s", exc)
                 continue
             self.shipper.enqueue(ts_ns, enriched)
             accepted += 1
@@ -1721,6 +1830,7 @@ class EnricherPipeline:
         )
         if parse_errors:
             self.metrics.dropped_flows.inc(parse_errors)
+            LOGGER.warning("Dropped %d malformed flow line(s) during batch parse", parse_errors)
         accepted, enrich_errors = self.ingest_records(records)
         return accepted, parse_errors + enrich_errors
 
@@ -1945,8 +2055,9 @@ class EnricherPipeline:
                             offset += len(complete)
                             try:
                                 self.ingest_bytes(complete)
-                            except (ValueError, TypeError, OverflowError):
+                            except (ValueError, TypeError, OverflowError) as exc:
                                 self.metrics.dropped_flows.inc()
+                                LOGGER.warning("Dropped batch during file tailer ingest: %s", exc)
                             try:
                                 pos_path.parent.mkdir(parents=True, exist_ok=True)
                                 pos_path.write_text(

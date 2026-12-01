@@ -76,6 +76,8 @@ def test_ui_serves_html_and_healthz_across_backends() -> None:
         assert "charset=utf-8" in html_resp.headers["content-type"].lower()
         assert "nxtflow" in html_resp.text
         assert "echarts@5" in html_resp.text
+        assert "explorer-sort-toggle" in html_resp.text
+        assert "drawer-ips" in html_resp.text
         assert ".innerHTML" not in html_resp.text
 
         health = client.get("/healthz")
@@ -160,10 +162,29 @@ def test_ui_all_api_endpoints_and_cache_control() -> None:
         r_search = http.get("/api/search?q=cloudflare&range=15m&site=&limit=50")
         assert r_search.status_code == 200
         assert r_search.json()["term"] == "cloudflare"
+        assert r_search.json()["dir"] is None
+        assert r_search.json()["peer"] is None
         assert r_search.json()["total_sampled"] == 2
         assert len(r_search.json()["flows"]) == 1
         mock_client.get_search_data.assert_called_with(
-            term="cloudflare", range_str="15m", n=50, site_val=None
+            term="cloudflare", range_str="15m", n=50, site_val=None, dir_val=None, peer_term=None
+        )
+
+        r_search_empty_q = http.get("/api/search?q=&dir=lan&site=site-a&range=1h&limit=25")
+        assert r_search_empty_q.status_code == 200
+        assert r_search_empty_q.json()["term"] == ""
+        assert r_search_empty_q.json()["dir"] == "lan"
+        mock_client.get_search_data.assert_called_with(
+            term="", range_str="1h", n=25, site_val="site-a", dir_val="lan", peer_term=None
+        )
+
+        r_search_omitted_q = http.get("/api/search?dir=down&peer=workstation-1&range=15m")
+        assert r_search_omitted_q.status_code == 200
+        assert r_search_omitted_q.json()["term"] == ""
+        assert r_search_omitted_q.json()["dir"] == "down"
+        assert r_search_omitted_q.json()["peer"] == "workstation-1"
+        mock_client.get_search_data.assert_called_with(
+            term="", range_str="15m", n=50, site_val=None, dir_val="down", peer_term="workstation-1"
         )
 
         r_dir = http.get("/api/directory?range=15m&site=&limit=500")
@@ -193,8 +214,9 @@ def test_ui_validation_errors_return_400_with_no_store() -> None:
         "/api/host?target=nas%0a&range=15m",
         "/api/sessions?range=15m",
         "/api/sessions?target=&range=15m",
-        "/api/search?range=15m",
-        "/api/search?q=&range=15m",
+        "/api/search?dir=sideways&range=15m",
+        "/api/search?q=nas%0a&range=15m",
+        "/api/search?peer=nas%0a&range=15m",
         "/api/summary?range=15m&site=home1%0d",
         "/api/directory?range=15m&limit=xyz",
     ]

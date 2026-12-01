@@ -780,6 +780,100 @@
       color: var(--text-dim);
     }
 
+    .nat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      color: #fbbf24;
+      vertical-align: middle;
+    }
+    .nat-pill .link-host {
+      color: #fcd34d;
+      font-size: 10.5px;
+    }
+
+    .host-cell {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      min-width: 0;
+    }
+    .host-flow-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ip-sub {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+    .ip-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text);
+    }
+    .ip-chip-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--cyan);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .ip-chip-btn:hover { text-decoration: underline; }
+    .ip-ext-link {
+      color: var(--text-dim);
+      text-decoration: none;
+      font-size: 10.5px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+    .ip-ext-link:hover {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .sort-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 2px;
+    }
+    .sort-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .sort-btn.active {
+      background: rgba(0, 212, 255, 0.16);
+      color: var(--cyan);
+    }
+
     /* Views */
     .view-section { display: none; }
     .view-section.active { display: block; }
@@ -1230,6 +1324,11 @@
             <button type="button" class="chip" data-quick="TCP">TCP</button>
             <button type="button" class="chip" data-quick="UDP">UDP</button>
           </div>
+          <div class="sort-toggle" id="explorer-sort-toggle" role="group" aria-label="Sort flows">
+            <span class="ctrl-label" style="padding:0 4px;">Sort:</span>
+            <button type="button" class="sort-btn active" data-sort="recent">Recent</button>
+            <button type="button" class="sort-btn" data-sort="largest">Largest</button>
+          </div>
           <div id="pair-filter-pill" style="display:none;margin-left:auto;"></div>
         </div>
         <div class="panel-head">
@@ -1311,6 +1410,23 @@
         </div>
       </div>
 
+      <div class="panel" id="drawer-ips-panel">
+        <div class="panel-head">
+          <div class="panel-title">Observed IP Addresses</div>
+          <span class="panel-sub mono" id="drawer-ips-count">0 IPs</span>
+        </div>
+        <div class="pill-tags" id="drawer-ips" style="padding:10px 14px;"></div>
+      </div>
+
+      <div class="panel" id="drawer-sankey-panel">
+        <div class="panel-head">
+          <div class="panel-title">Host Traffic Flow Sankey</div>
+          <span class="panel-sub mono" id="drawer-sankey-scope">Inbound → Host → Outbound · Click peer to pivot</span>
+        </div>
+        <div id="drawer-sankey-chart" style="width:100%;height:260px;"></div>
+        <div id="drawer-sankey-empty" class="empty-state" style="display:none;">No session flow pairs available for Sankey view.</div>
+      </div>
+
       <div class="drawer-subgrid">
         <div class="panel">
           <div class="panel-head">
@@ -1360,15 +1476,18 @@
       const WELL_KNOWN_PORTS = {
         "20": "FTP-DATA", "21": "FTP", "22": "SSH", "23": "TELNET", "25": "SMTP",
         "53": "DNS", "67": "DHCP", "68": "DHCP", "80": "HTTP", "110": "POP3",
-        "123": "NTP", "143": "IMAP", "161": "SNMP", "162": "SNMP-TRAP", "389": "LDAP",
-        "443": "HTTPS", "445": "SMB", "465": "SMTPS", "514": "SYSLOG", "587": "SUBMISSION",
-        "636": "LDAPS", "853": "DoT", "993": "IMAPS", "995": "POP3S", "1194": "OpenVPN",
-        "1433": "MSSQL", "1883": "MQTT", "2049": "NFS", "3000": "GRAFANA/DEV",
-        "3100": "LOKI", "3306": "MYSQL", "3389": "RDP", "5000": "UPnP/REG",
-        "5060": "SIP", "5432": "POSTGRES", "5900": "VNC", "6379": "REDIS",
-        "6443": "K8S-API", "8000": "HTTP-ALT", "8080": "HTTP-ALT", "8123": "CLICKHOUSE/HA",
-        "8443": "HTTPS-ALT", "8883": "MQTTS", "9000": "SONAR/MINIO", "9090": "PROMETHEUS",
-        "9428": "VICTORIALOGS", "51820": "WIREGUARD"
+        "111": "RPC", "123": "NTP", "137": "NETBIOS", "138": "NETBIOS", "139": "NETBIOS",
+        "143": "IMAP", "161": "SNMP", "162": "SNMP-TRAP", "389": "LDAP",
+        "443": "HTTPS", "445": "SMB", "465": "SMTPS", "500": "IKE", "514": "SYSLOG",
+        "587": "SUBMISSION", "636": "LDAPS", "853": "DoT", "993": "IMAPS", "995": "POP3S",
+        "1194": "OpenVPN", "1433": "MSSQL", "1701": "L2TP", "1723": "PPTP",
+        "1883": "MQTT", "1900": "SSDP", "2049": "NFS", "2379": "ETCD",
+        "3000": "GRAFANA/DEV", "3100": "LOKI", "3306": "MySQL", "3389": "RDP",
+        "3478": "STUN", "4500": "IPSEC-NAT", "5000": "UPnP/REG", "5060": "SIP",
+        "5201": "IPERF3", "5353": "mDNS", "5432": "PG", "5900": "VNC", "6379": "Redis",
+        "6443": "K8S-API", "8000": "HTTP-Alt", "8080": "HTTP-Alt", "8123": "CLICKHOUSE/HA",
+        "8443": "HTTPS-Alt", "8883": "MQTTS", "9000": "SONAR/MINIO", "9090": "PROMETHEUS",
+        "9100": "NODE-EXP", "9428": "VICTORIALOGS", "51820": "WG"
       };
 
       const state = {
@@ -1379,6 +1498,8 @@
         tab: "overview",
         q: "",
         pairDst: "",
+        explorerSort: "recent",
+        lastExplorerData: null,
         host: "",
         hostHistory: [],
         forceTableSankey: false,
@@ -1388,6 +1509,7 @@
         lastStatus: null,
         refreshTimer: null,
         sankeyChart: null,
+        hostSankeyChart: null,
         inflight: false,
       };
 
@@ -1486,6 +1608,75 @@
         return btn;
       }
 
+      function portWithService(portVal) {
+        const p = portVal === null || portVal === undefined || portVal === "" ? "?" : String(portVal);
+        if (p === "?") return el("span", { class: "panel-sub", text: "?" });
+        const svc = WELL_KNOWN_PORTS[p];
+        return el(
+          "span",
+          { class: "host-flow-line", style: "justify-content:flex-end;" },
+          portButton(p),
+          svc ? el("span", { class: "svc-tag", text: svc }) : null
+        );
+      }
+
+      function hostCell(hostLabel, ipAddr, natDst) {
+        const label = String(hostLabel || ipAddr || "?");
+        const ip = String(ipAddr || "").trim();
+        const nat = String(natDst || "").trim();
+        const mainLine = el("div", { class: "host-flow-line" });
+        if (nat) {
+          mainLine.appendChild(
+            el("span", { class: "nat-pill", title: `Correlated from WAN NAT (${nat})` }, "(via ", hostButton(nat), ") →")
+          );
+        }
+        mainLine.appendChild(hostButton(label, ip && ip !== label ? `${label} (${ip})` : label));
+        const wrap = el("div", { class: "host-cell" }, mainLine);
+        if (ip && ip !== label) {
+          wrap.appendChild(el("span", { class: "ip-sub", text: ip }));
+        }
+        return wrap;
+      }
+
+      function isValidIpv4(ip) {
+        const parts = ip.split(".");
+        if (parts.length !== 4) return false;
+        return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+      }
+
+      function isValidIp(ip) {
+        if (!ip || typeof ip !== "string") return false;
+        const trimmed = ip.trim();
+        if (isValidIpv4(trimmed)) return true;
+        return /^[0-9a-fA-F:]{2,45}$/.test(trimmed) && trimmed.includes(":");
+      }
+
+      function isPublicIp(ip) {
+        if (!isValidIp(ip)) return false;
+        const s = ip.trim().toLowerCase();
+        if (isValidIpv4(s)) {
+          const [a, b] = s.split(".").map(Number);
+          if (a === 0 || a === 10 || a === 127) return false;
+          if (a === 100 && b >= 64 && b <= 127) return false;
+          if (a === 169 && b === 254) return false;
+          if (a === 172 && b >= 16 && b <= 31) return false;
+          if (a === 192 && b === 168) return false;
+          if (a >= 224) return false;
+          return true;
+        }
+        if (
+          s === "::" ||
+          s === "::1" ||
+          s.startsWith("fe80:") ||
+          s.startsWith("fc") ||
+          s.startsWith("fd") ||
+          s.startsWith("ff")
+        ) {
+          return false;
+        }
+        return true;
+      }
+
       function showError(msg) {
         const banner = $("error-banner");
         $("error-banner-text").textContent = msg;
@@ -1526,6 +1717,9 @@
         const pairDst = params.get("pair");
         if (pairDst) state.pairDst = pairDst;
 
+        const sortMode = params.get("sort");
+        if (sortMode === "recent" || sortMode === "largest") state.explorerSort = sortMode;
+
         const host = params.get("host");
         if (host) state.host = host;
       }
@@ -1539,6 +1733,7 @@
         if (state.refresh !== 30) params.set("refresh", String(state.refresh));
         if (state.q) params.set("q", state.q);
         if (state.pairDst) params.set("pair", state.pairDst);
+        if (state.explorerSort !== "recent") params.set("sort", state.explorerSort);
         if (state.host) params.set("host", state.host);
 
         const qs = params.toString();
@@ -1580,6 +1775,9 @@
         });
         document.querySelectorAll(".view-section").forEach((sec) => {
           sec.classList.toggle("active", sec.id === `view-${state.tab}`);
+        });
+        document.querySelectorAll("#explorer-sort-toggle .sort-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.sort === state.explorerSort);
         });
         $("auto-refresh").value = String(state.refresh);
         if (document.activeElement !== $("global-search-input")) {
@@ -1929,6 +2127,58 @@
         renderSankey(topConn);
       }
 
+      function renderExplorerRows() {
+        const data = state.lastExplorerData || { term: state.q.trim(), total_sampled: 0, flows: [] };
+        const rawFlows = Array.isArray(data.flows) ? data.flows : [];
+        const flows =
+          state.explorerSort === "largest"
+            ? [...rawFlows].sort((a, b) => Number(b.bytes || 0) - Number(a.bytes || 0))
+            : [...rawFlows].sort((a, b) => {
+                const ta = Date.parse(a.ts || a._time || "");
+                const tb = Date.parse(b.ts || b._time || "");
+                if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+                return 0;
+              });
+
+        const scopeLabel = data.term ? `Query "${data.term}"` : "Live flows";
+        const peerLabel = state.pairDst ? ` ↔ "${state.pairDst}"` : "";
+        const siteLabel = state.site ? ` · site:${state.site}` : "";
+        const dirLabel = state.dir ? ` · dir:${state.dir}` : "";
+
+        $("explorer-count").textContent = String(flows.length);
+        $("explorer-summary").textContent = `${scopeLabel}${peerLabel}${siteLabel}${dirLabel} · ${flows.length} shown (${data.total_sampled || 0} sampled in ${state.range})`;
+
+        const tbody = $("explorer-tbody");
+        if (!flows.length) {
+          const desc = data.term ? `for "${data.term}"` : "for current filters";
+          tbody.replaceChildren(
+            el("tr", null, el("td", { colspan: "7", class: "empty-state", text: `No matching flows found ${desc} in last ${state.range}.` }))
+          );
+          return;
+        }
+
+        const rows = flows.map((f) => {
+          const site = String(f.site || "?");
+          const dir = String(f.dir || "");
+          const src = String(f.src_host || f.src_addr || "?");
+          const dst = String(f.dst_host || f.dst_addr || "?");
+          const proto = String(f.proto || "?");
+          const bytes = Number(f.bytes || 0);
+          return el(
+            "tr",
+            null,
+            el("td", null, el("span", { class: "site-badge", text: site })),
+            el("td", null, dir ? el("span", { class: `dir-badge ${dir}`, text: dir }) : el("span", { class: "panel-sub", text: "—" })),
+            el("td", null, hostCell(src, f.src_addr, "")),
+            el("td", null, hostCell(dst, f.dst_addr, f.nat_dst)),
+            el("td", { class: "num" }, portWithService(f.dst_port)),
+            el("td", null, el("span", { class: "proto-badge", text: proto })),
+            el("td", { class: "num" }, fmtBytes(bytes))
+          );
+        });
+        tbody.replaceChildren(...rows);
+      }
+
       async function loadExplorer() {
         const pairBox = $("pair-filter-pill");
         if (state.pairDst) {
@@ -1940,73 +2190,23 @@
           });
           pairBox.style.display = "block";
           pairBox.replaceChildren(
-            el("span", { class: "kv-tag" }, `Pair filter: ${state.q} → ${state.pairDst} `, clr)
+            el("span", { class: "kv-tag" }, `Pair filter: ${state.q || "*"} ↔ ${state.pairDst} `, clr)
           );
         } else {
           pairBox.style.display = "none";
           pairBox.replaceChildren();
         }
 
-        const tbody = $("explorer-tbody");
-        if (!state.q.trim()) {
-          $("explorer-count").textContent = "0";
-          $("explorer-summary").textContent = "Enter a search term (IP, hostname, port, or protocol) or click a Sankey link / port.";
-          tbody.replaceChildren(
-            el("tr", null, el("td", { colspan: "7", class: "empty-state", text: "No active search query. Try searching a host, IP, :443, or TCP." }))
-          );
-          return;
-        }
-
         const data = await apiGet("/api/search", {
           q: state.q.trim(),
+          peer: state.pairDst.trim(),
+          dir: state.dir,
           range: state.range,
           site: state.site,
           limit: 50,
         });
-
-        let flows = Array.isArray(data.flows) ? data.flows : [];
-        if (state.pairDst) {
-          const needle = state.pairDst.toLowerCase();
-          flows = flows.filter((f) => {
-            const dh = String(f.dst_host || "").toLowerCase();
-            const da = String(f.dst_addr || "").toLowerCase();
-            const sh = String(f.src_host || "").toLowerCase();
-            const sa = String(f.src_addr || "").toLowerCase();
-            return dh === needle || da === needle || sh === needle || sa === needle;
-          });
-        }
-
-        $("explorer-count").textContent = String(flows.length);
-        $("explorer-summary").textContent = `Query "${data.term}" · ${flows.length} shown (${data.total_sampled || 0} sampled in ${state.range})`;
-
-        if (!flows.length) {
-          tbody.replaceChildren(
-            el("tr", null, el("td", { colspan: "7", class: "empty-state", text: `No matching flows found for "${state.q}" in last ${state.range}.` }))
-          );
-          return;
-        }
-
-        const rows = flows.map((f) => {
-          const site = String(f.site || "?");
-          const dir = String(f.dir || "");
-          const src = String(f.src_host || f.src_addr || "?");
-          const dst = String(f.dst_host || f.dst_addr || "?");
-          const port = f.dst_port === null || f.dst_port === undefined || f.dst_port === "" ? "?" : String(f.dst_port);
-          const proto = String(f.proto || "?");
-          const bytes = Number(f.bytes || 0);
-          return el(
-            "tr",
-            null,
-            el("td", null, el("span", { class: "site-badge", text: site })),
-            el("td", null, dir ? el("span", { class: `dir-badge ${dir}`, text: dir }) : el("span", { class: "panel-sub", text: "—" })),
-            el("td", null, hostButton(src, f.src_addr ? `${src} (${f.src_addr})` : src)),
-            el("td", null, hostButton(dst, f.dst_addr ? `${dst} (${f.dst_addr})` : dst)),
-            el("td", { class: "num" }, port === "?" ? "?" : portButton(port)),
-            el("td", null, el("span", { class: "proto-badge", text: proto })),
-            el("td", { class: "num" }, fmtBytes(bytes))
-          );
-        });
-        tbody.replaceChildren(...rows);
+        state.lastExplorerData = data;
+        renderExplorerRows();
       }
 
       function renderDirectoryTable() {
@@ -2079,6 +2279,170 @@
         }
       }
 
+      function renderHostSankey(targetHost, sessList) {
+        const chartDiv = $("drawer-sankey-chart");
+        const emptyDiv = $("drawer-sankey-empty");
+        const canUseEcharts = typeof window.echarts !== "undefined";
+        const valid = Array.isArray(sessList) ? sessList.filter((s) => Number(s.bytes || 0) > 0) : [];
+
+        if (!canUseEcharts || !valid.length) {
+          if (state.hostSankeyChart) {
+            state.hostSankeyChart.dispose();
+            state.hostSankeyChart = null;
+          }
+          chartDiv.style.display = "none";
+          emptyDiv.style.display = "block";
+          return;
+        }
+
+        const inbound = new Map();
+        const outbound = new Map();
+        const fallbackPairs = new Map();
+        const targetLower = targetHost.toLowerCase();
+
+        for (const s of valid) {
+          const src = String(s.src || s.src_addr || "?");
+          const dst = String(s.dst || s.dst_addr || "?");
+          const bytes = Math.max(1, Number(s.bytes || 0));
+          const isSrcTarget =
+            src.toLowerCase() === targetLower || String(s.src_addr || "").toLowerCase() === targetLower;
+          const isDstTarget =
+            dst.toLowerCase() === targetLower || String(s.dst_addr || "").toLowerCase() === targetLower;
+
+          if (isDstTarget && !isSrcTarget) {
+            inbound.set(src, (inbound.get(src) || 0) + bytes);
+          } else if (isSrcTarget && !isDstTarget) {
+            outbound.set(dst, (outbound.get(dst) || 0) + bytes);
+          } else if (isSrcTarget && isDstTarget) {
+            inbound.set(src, (inbound.get(src) || 0) + bytes);
+          } else {
+            const key = `${src}\0${dst}`;
+            fallbackPairs.set(key, (fallbackPairs.get(key) || 0) + bytes);
+          }
+        }
+
+        const nodeMap = new Map();
+        const links = [];
+        const hubId = `hub:${targetHost}`;
+        const hasHubTraffic = inbound.size > 0 || outbound.size > 0;
+
+        if (hasHubTraffic) {
+          nodeMap.set(hubId, {
+            name: hubId,
+            rawHost: targetHost,
+            depth: inbound.size > 0 ? 1 : 0,
+            itemStyle: { color: "#00d4ff", borderColor: "#38bdf8" },
+          });
+
+          const topIn = Array.from(inbound.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+          for (const [peer, val] of topIn) {
+            const nid = `in:${peer}`;
+            nodeMap.set(nid, {
+              name: nid,
+              rawHost: peer,
+              depth: 0,
+              itemStyle: { color: "#10b981", borderColor: "#059669" },
+            });
+            links.push({ source: nid, target: hubId, value: val, rawSrc: peer, rawDst: targetHost });
+          }
+
+          const outDepth = inbound.size > 0 ? 2 : 1;
+          const topOut = Array.from(outbound.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+          for (const [peer, val] of topOut) {
+            const nid = `out:${peer}`;
+            nodeMap.set(nid, {
+              name: nid,
+              rawHost: peer,
+              depth: outDepth,
+              itemStyle: { color: "#8b5cf6", borderColor: "#7c3aed" },
+            });
+            links.push({ source: hubId, target: nid, value: val, rawSrc: targetHost, rawDst: peer });
+          }
+        } else {
+          const topPairs = Array.from(fallbackPairs.entries()).sort((a, b) => b[1] - a[1]).slice(0, 14);
+          for (const [key, val] of topPairs) {
+            const [src, dst] = key.split("\0");
+            const sid = `in:${src}`;
+            const did = `out:${dst}`;
+            if (!nodeMap.has(sid)) {
+              nodeMap.set(sid, { name: sid, rawHost: src, depth: 0, itemStyle: { color: "#00d4ff", borderColor: "#0ea5e9" } });
+            }
+            if (!nodeMap.has(did)) {
+              nodeMap.set(did, { name: did, rawHost: dst, depth: 1, itemStyle: { color: "#8b5cf6", borderColor: "#7c3aed" } });
+            }
+            links.push({ source: sid, target: did, value: val, rawSrc: src, rawDst: dst });
+          }
+        }
+
+        if (!links.length) {
+          if (state.hostSankeyChart) {
+            state.hostSankeyChart.dispose();
+            state.hostSankeyChart = null;
+          }
+          chartDiv.style.display = "none";
+          emptyDiv.style.display = "block";
+          return;
+        }
+
+        chartDiv.style.display = "block";
+        emptyDiv.style.display = "none";
+        if (!state.hostSankeyChart) {
+          state.hostSankeyChart = window.echarts.init(chartDiv, null, { renderer: "canvas" });
+          state.hostSankeyChart.on("click", (params) => {
+            if (params.dataType === "node" && params.data && params.data.rawHost) {
+              if (params.data.rawHost !== state.host) {
+                openHostDrawer(params.data.rawHost, true);
+              }
+            } else if (params.dataType === "edge" && params.data && params.data.rawSrc && params.data.rawDst) {
+              searchConversation(params.data.rawSrc, params.data.rawDst);
+            }
+          });
+        }
+
+        state.hostSankeyChart.setOption({
+          backgroundColor: "transparent",
+          tooltip: {
+            trigger: "item",
+            backgroundColor: "#0f172a",
+            borderColor: "#2b4166",
+            textStyle: { color: "#e6edf7", fontSize: 12 },
+            formatter: (params) => {
+              if (params.dataType === "edge") {
+                const d = params.data;
+                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong><br/><span style="color:#8fa3c0">Click link to filter flows</span>`;
+              }
+              const host = params.data && params.data.rawHost ? params.data.rawHost : params.name;
+              const hint = host === state.host ? "Inspected host" : "Click node to pivot";
+              return `<strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:#8fa3c0">${escapeHtml(hint)}</span>`;
+            },
+          },
+          series: [{
+            type: "sankey",
+            left: 14,
+            right: 140,
+            top: 12,
+            bottom: 12,
+            nodeWidth: 12,
+            nodeGap: 8,
+            draggable: false,
+            emphasis: { focus: "adjacency" },
+            data: Array.from(nodeMap.values()),
+            links,
+            lineStyle: { color: "gradient", curveness: 0.45, opacity: 0.45 },
+            label: {
+              color: "#e6edf7",
+              fontFamily: "JetBrains Mono, monospace",
+              fontSize: 10.5,
+              formatter: (p) => (p.data && p.data.rawHost ? p.data.rawHost : p.name),
+            },
+          }],
+        }, true);
+
+        window.requestAnimationFrame(() => {
+          if (state.hostSankeyChart) state.hostSankeyChart.resize();
+        });
+      }
+
       async function openHostDrawer(targetHost, pushHistory = false) {
         const cleaned = String(targetHost || "").trim();
         if (!cleaned) return;
@@ -2095,6 +2459,10 @@
         $("drawer-bytes").textContent = "—";
         $("drawer-sites").replaceChildren();
         $("drawer-dirs").replaceChildren();
+        $("drawer-ips-count").textContent = "0 IPs";
+        $("drawer-ips").replaceChildren(el("span", { class: "panel-sub", text: "Loading observed IPs..." }));
+        $("drawer-sankey-chart").style.display = "none";
+        $("drawer-sankey-empty").style.display = "none";
         $("drawer-peers").replaceChildren(el("div", { class: "empty-state", text: "Loading peers..." }));
         $("drawer-ports").replaceChildren(el("div", { class: "empty-state", text: "Loading ports..." }));
         $("drawer-sessions-tbody").replaceChildren(
@@ -2124,6 +2492,55 @@
             el("span", { class: `dir-badge ${k}`, text: `${k}: ${v}` })
           );
           $("drawer-dirs").replaceChildren(...(dirTags.length ? dirTags : [el("span", { class: "panel-sub", text: "—" })]));
+
+          // Observed IP addresses
+          const ips = Array.isArray(hostData.ips) ? hostData.ips : [];
+          $("drawer-ips-count").textContent = `${ips.length} IP${ips.length === 1 ? "" : "s"}`;
+          if (!ips.length) {
+            $("drawer-ips").replaceChildren(
+              el("span", { class: "panel-sub", text: "No IP addresses recorded in this window." })
+            );
+          } else {
+            const ipChips = ips
+              .map((entry) => {
+                const ipStr = String(entry && entry.ip ? entry.ip : "").trim();
+                if (!isValidIp(ipStr)) return null;
+                const ipBtn = el("button", {
+                  type: "button",
+                  class: "ip-chip-btn",
+                  title: `Search flows for ${ipStr}`,
+                  text: ipStr,
+                });
+                ipBtn.addEventListener("click", () => triggerSearch(ipStr, ""));
+                const chip = el(
+                  "span",
+                  { class: "ip-chip" },
+                  ipBtn,
+                  el("span", { class: "panel-sub", text: fmtBytes(entry.bytes || 0) })
+                );
+                if (isPublicIp(ipStr)) {
+                  chip.appendChild(
+                    el("a", {
+                      class: "ip-ext-link",
+                      href: `https://ipinfo.io/${encodeURIComponent(ipStr)}`,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      title: `Lookup ${ipStr} ASN/owner on ipinfo.io`,
+                      text: "ipinfo ↗",
+                    })
+                  );
+                }
+                return chip;
+              })
+              .filter(Boolean);
+            $("drawer-ips").replaceChildren(
+              ...(ipChips.length ? ipChips : [el("span", { class: "panel-sub", text: "No valid IP addresses recorded." })])
+            );
+          }
+
+          // Host Traffic Flow Sankey
+          const sessList = Array.isArray(sessions) ? sessions : [];
+          renderHostSankey(cleaned, sessList);
 
           // Top peers
           const peers = Array.isArray(hostData.top_peers) ? hostData.top_peers : [];
@@ -2172,7 +2589,6 @@
           }
 
           // Active 5-tuple sessions
-          const sessList = Array.isArray(sessions) ? sessions : [];
           $("drawer-sessions-count").textContent = `${sessList.length} session${sessList.length === 1 ? "" : "s"}`;
           if (!sessList.length) {
             $("drawer-sessions-tbody").replaceChildren(
@@ -2185,9 +2601,9 @@
                   "tr",
                   null,
                   el("td", null, el("span", { class: "site-badge", text: s.site || "?" })),
-                  el("td", null, hostButton(s.src || "?")),
-                  el("td", null, hostButton(s.dst || "?")),
-                  el("td", { class: "num" }, s.port ? portButton(s.port) : "?"),
+                  el("td", null, hostCell(s.src || "?", s.src_addr, "")),
+                  el("td", null, hostCell(s.dst || "?", s.dst_addr, s.nat_dst)),
+                  el("td", { class: "num" }, portWithService(s.port)),
                   el("td", null, el("span", { class: "proto-badge", text: s.proto || "?" })),
                   el("td", { class: "num" }, String(s.flows ?? 0)),
                   el("td", { class: "num" }, fmtBytes(s.bytes || 0))
@@ -2204,6 +2620,10 @@
         state.host = "";
         state.hostHistory = [];
         syncUrlState();
+        if (state.hostSankeyChart) {
+          state.hostSankeyChart.dispose();
+          state.hostSankeyChart = null;
+        }
         $("drawer-backdrop").classList.remove("open");
         $("host-drawer").classList.remove("open");
         $("host-drawer").setAttribute("aria-hidden", "true");
@@ -2314,7 +2734,24 @@
 
         $("explorer-search-form").addEventListener("submit", (ev) => {
           ev.preventDefault();
-          triggerSearch($("explorer-search-input").value, "");
+          triggerSearch($("explorer-search-input").value, state.pairDst);
+        });
+
+        $("explorer-search-input").addEventListener("search", () => {
+          const val = $("explorer-search-input").value.trim();
+          if (val !== state.q) {
+            triggerSearch(val, state.pairDst);
+          }
+        });
+
+        document.querySelectorAll("#explorer-sort-toggle .sort-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mode = btn.dataset.sort === "largest" ? "largest" : "recent";
+            state.explorerSort = mode;
+            syncControlsUi();
+            syncUrlState();
+            if (state.lastExplorerData) renderExplorerRows();
+          });
         });
 
         document.querySelectorAll(".chip[data-quick]").forEach((btn) => {
@@ -2339,6 +2776,7 @@
           state.dir = "";
           state.q = "";
           state.pairDst = "";
+          state.explorerSort = "recent";
           state.tab = "overview";
           closeHostDrawer();
           syncControlsUi();
@@ -2354,6 +2792,7 @@
 
         window.addEventListener("resize", () => {
           if (state.sankeyChart) state.sankeyChart.resize();
+          if (state.hostSankeyChart) state.hostSankeyChart.resize();
         });
       }
 

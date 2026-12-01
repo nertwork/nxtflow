@@ -121,6 +121,27 @@
     "enricher": {
       "type": "object",
       "properties": {
+        "classification": {
+          "type": "object",
+          "properties": {
+            "natCorrelation": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "ttlSeconds": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "maxEntries": {
+                  "type": "integer",
+                  "minimum": 100
+                }
+              }
+            }
+          }
+        },
         "sampling": {
           "type": "object",
           "properties": {

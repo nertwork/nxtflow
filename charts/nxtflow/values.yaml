@@ -110,6 +110,10 @@ enricher:
     excludedHosts:
       - "multicast"
       - "link-local"
+    natCorrelation:
+      enabled: true
+      ttlSeconds: 600
+      maxEntries: 100000
 
   resolution:
     staticHosts: {}
