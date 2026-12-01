@@ -12,6 +12,7 @@ The `charts/nxtflow` Helm chart supports three deployment topologies controlled 
 | Bundled Grafana + Dashboard | Deployed (`volkovlabs-echarts-panel` + backend plugin) | Disabled | Disabled |
 | `ServiceMonitor` & `PrometheusRule` | Optional | Enabled (`monitoring.*.enabled=true`) | Disabled |
 | Grafana Dashboard ConfigMap | Auto-provisioned | Enabled (`grafana.dashboardConfigMap.enabled=true`) | Disabled |
+| `nxtflow-ui` Web Explorer | Optional (`ui.enabled=true`) | Optional (`ui.enabled=true`) | Disabled |
 | `nxtflow-mcp` Server | Enabled | Enabled | Disabled |
 | Example Values Files | `values-standalone.yaml`, `values-victorialogs.yaml`, `values-clickhouse.yaml` | `examples/values-integrated.yaml` | `examples/values-collector-only.yaml` |
 
@@ -85,6 +86,11 @@ Every site registers dynamically in the Grafana `Site` dropdown via `label_value
 
 - **`echarts` (default):** Uses the signed `volkovlabs-echarts-panel` plugin with bipartite node IDs (`s:<src>` -> `d:<dst>`) so bidirectional traffic never triggers ECharts DAG cycle errors.
 - **`netsage` (opt-in):** Set `grafana.sankey.engine=netsage` to render the `netsage-sankey-panel` panel JSON (requires `netsage-sankey-panel` installed and allowed under `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS` in your Grafana deployment).
+
+## Interactive Web UI (`ui.enabled`) & Pre-NAT Correlation
+
+- **Interactive Web Explorer (`ui.enabled=true`):** Deploys `nxtflow-ui` on port `8080` (with optional `ui.ingress` and automatic wiring to whichever `storage.backend` is active). Provides live `site`/`dir`/`pair` flow browsing, `via <nat_dst>` NAT correlation pills, Host Deep-Dive drawers with observed IPs + 3-tier Host Sankey, and click-to-pivot 5-tuple sessions alongside Grafana's `dataLinks` and `Host & Flow Deep-Dive` panel.
+- **5-Tuple Pre-NAT Reverse-Correlation (`enricher.classification.natCorrelation`):** Enabled by default (`enabled: true`, `ttlSeconds: 600`, `maxEntries: 100000`) in `configmap-enricher.yaml` so pre-NAT router WAN downloads (`external-cdn -> wan-gateway`) correlate back to the internal host (`external-cdn -> (via wan-gateway) -> internal-host`).
 
 ## Alloy Sidecar Mode
 

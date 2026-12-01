@@ -70,10 +70,12 @@ class TelemetryBackend(Protocol):
 
     def get_search_data(
         self,
-        term: str,
+        term: str = "",
         range_str: str = "5m",
         n: int = 20,
         site_val: str | None = None,
+        dir_val: str | None = None,
+        peer_term: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]: ...
 
     def get_directory_data(
@@ -206,6 +208,7 @@ def aggregate_host_flows(name: str, lines: list[dict[str, Any]]) -> dict[str, An
     total_bytes = 0
     peers: Counter[str] = Counter()
     ports: Counter[Any] = Counter()
+    ips: Counter[str] = Counter()
     needle = name.strip().lower()
     for line in lines:
         dirs[str(line.get("dir") or "?")] += 1
@@ -215,10 +218,17 @@ def aggregate_host_flows(name: str, lines: list[dict[str, Any]]) -> dict[str, An
         src = str(line.get("src_host") or "")
         dst = str(line.get("dst_host") or "")
         src_addr = str(line.get("src_addr") or "")
-        if needle in src.lower() or needle in src_addr.lower():
+        dst_addr = str(line.get("dst_addr") or "")
+        src_match = needle in src.lower() or needle in src_addr.lower()
+        dst_match = needle in dst.lower() or needle in dst_addr.lower()
+        if src_match:
             peer = dst
+            if src_addr:
+                ips[src_addr] += b
         else:
             peer = src
+        if dst_match and dst_addr and (not src_match or dst_addr != src_addr):
+            ips[dst_addr] += b
         if peer:
             peers[peer] += b
         raw_port = line.get("dst_port")
@@ -239,6 +249,7 @@ def aggregate_host_flows(name: str, lines: list[dict[str, Any]]) -> dict[str, An
         "sites": dict(sites),
         "top_peers": [{"name": k, "bytes": v} for k, v in peers.most_common(10)],
         "top_ports": [{"port": k, "bytes": v} for k, v in ports.most_common(10)],
+        "ips": [{"ip": k, "bytes": v} for k, v in ips.most_common(20)],
     }
 
 
@@ -246,8 +257,8 @@ def aggregate_sessions(lines: list[dict[str, Any]], limit: int = 30) -> list[dic
     """Aggregate flow dicts into sorted 5-tuple session summaries."""
     if not lines:
         return []
-    sessions: Counter[tuple[str, str, str, str, str]] = Counter()
-    session_bytes: Counter[tuple[str, str, str, str, str]] = Counter()
+    sessions: Counter[tuple[str, str, str, str, str, str, str, str]] = Counter()
+    session_bytes: Counter[tuple[str, str, str, str, str, str, str, str]] = Counter()
     for line in lines:
         raw_port = line.get("dst_port")
         key = (
@@ -256,22 +267,30 @@ def aggregate_sessions(lines: list[dict[str, Any]], limit: int = 30) -> list[dic
             str(line.get("dst_host") or ""),
             "" if raw_port is None else str(raw_port),
             str(line.get("proto") or ""),
+            str(line.get("src_addr") or ""),
+            str(line.get("dst_addr") or ""),
+            str(line.get("nat_dst") or ""),
         )
         sessions[key] += 1
         session_bytes[key] += safe_int(line.get("bytes"), 0)
     sorted_sessions = sorted(session_bytes.items(), key=lambda x: x[1], reverse=True)
-    return [
-        {
+    out: list[dict[str, Any]] = []
+    for k, b in sorted_sessions[:limit]:
+        row: dict[str, Any] = {
             "site": k[0],
             "src": k[1],
             "dst": k[2],
+            "src_addr": k[5],
+            "dst_addr": k[6],
             "port": k[3],
             "proto": k[4],
             "flows": sessions[k],
             "bytes": b,
         }
-        for k, b in sorted_sessions[:limit]
-    ]
+        if k[7]:
+            row["nat_dst"] = k[7]
+        out.append(row)
+    return out
 
 
 def build_directory_map(lines: list[dict[str, Any]]) -> dict[str, str]:

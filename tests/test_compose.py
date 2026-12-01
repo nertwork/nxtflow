@@ -44,6 +44,7 @@ def test_compose_files_and_env_example_valid() -> None:
         "enricher",
         "grafana",
         "nxtflow-mcp",
+        "nxtflow-ui",
         "demo-generator",
     }
     assert expected_services <= set(services)
@@ -55,9 +56,13 @@ def test_compose_files_and_env_example_valid() -> None:
     assert services["clickhouse"]["image"] == "clickhouse/clickhouse-server:25.8-alpine"
     assert "/ping" in " ".join(services["clickhouse"]["healthcheck"]["test"])
     assert services["clickhouse"]["environment"]["CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT"] == "1"
+    assert services["nxtflow-ui"]["profiles"] == ["ui"]
+    assert services["nxtflow-ui"]["entrypoint"] == []
+    assert services["nxtflow-ui"]["command"] == ["nxtflow-ui", "--host", "0.0.0.0", "--port", "8080"]
+    assert "/healthz" in " ".join(services["nxtflow-ui"]["healthcheck"]["test"])
     assert services["demo-generator"]["profiles"] == ["demo"]
 
-    for svc_name in ("enricher", "nxtflow-mcp"):
+    for svc_name in ("enricher", "nxtflow-mcp", "nxtflow-ui"):
         env = services[svc_name]["environment"]
         for key in (
             "NXTFLOW_BACKEND",
@@ -88,6 +93,7 @@ def test_compose_files_and_env_example_valid() -> None:
         "NXTFLOW_ENRICHER_METRICS_PORT",
         "NXTFLOW_PROMETHEUS_PORT",
         "NXTFLOW_MCP_PORT",
+        "NXTFLOW_UI_PORT",
         "NXTFLOW_SITE",
         "NXTFLOW_JOB",
         "NXTFLOW_GRAFANA_ADMIN_USER",
@@ -128,6 +134,31 @@ def test_docker_compose_config_renders_cleanly() -> None:
     assert "18000" in rendered["services"]["nxtflow-mcp"]["command"]
     assert "victorialogs" not in rendered["services"]
     assert "clickhouse" not in rendered["services"]
+    assert "nxtflow-ui" not in rendered["services"]
+
+    res_ui = subprocess.run(
+        [
+            docker_bin,
+            "compose",
+            "--env-file",
+            str(REPO_ROOT / ".env.example"),
+            "--profile",
+            "ui",
+            "config",
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "NXTFLOW_UI_PORT": "18082", "NXTFLOW_BACKEND": "clickhouse"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_ui.returncode == 0, res_ui.stderr
+    rendered_ui = yaml.safe_load(res_ui.stdout)
+    assert "nxtflow-ui" in rendered_ui["services"]
+    assert rendered_ui["services"]["nxtflow-ui"]["ports"][0]["published"] == "18082"
+    assert rendered_ui["services"]["nxtflow-ui"]["ports"][0]["target"] == 8080
+    assert rendered_ui["services"]["nxtflow-ui"]["command"] == ["nxtflow-ui", "--host", "0.0.0.0", "--port", "8080"]
+    assert rendered_ui["services"]["nxtflow-ui"]["environment"]["NXTFLOW_BACKEND"] == "clickhouse"
 
     res_vl = subprocess.run(
         [

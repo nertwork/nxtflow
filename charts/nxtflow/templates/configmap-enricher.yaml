@@ -39,6 +39,10 @@ data:
         {{- toYaml .Values.enricher.classification.internalCidrs | nindent 8 }}
       excludedHosts:
         {{- toYaml .Values.enricher.classification.excludedHosts | nindent 8 }}
+      natCorrelation:
+        enabled: {{ .Values.enricher.classification.natCorrelation.enabled }}
+        ttlSeconds: {{ .Values.enricher.classification.natCorrelation.ttlSeconds }}
+        maxEntries: {{ .Values.enricher.classification.natCorrelation.maxEntries | int64 }}
     resolution:
       staticHosts:
         {{- toYaml .Values.enricher.resolution.staticHosts | nindent 8 }}

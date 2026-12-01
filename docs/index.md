@@ -58,10 +58,11 @@ Traditional NetFlow stacks either rely on heavy proprietary appliances or explod
 | Component | Purpose | Interfaces |
 |---|---|---|
 | `netsampler/goflow2:v2.2.7` | Multi-protocol UDP flow collector (NetFlow v5/v9, IPFIX, sFlow v5) | UDP `:2055`, `:6343`; `-transport=file` JSONL |
-| `nxtflow-enricher` | Sampling scaler, `up`/`down`/`lan` classifier, 7-tier host resolver, multi-backend shipper | `:8081` (`/ingest`, `/healthz`, `/readyz`), `:9090` (`/metrics`) |
-| `docker-compose.yml` | Turnkey Docker Compose stack (GoFlow2, Enricher, Loki/VictoriaLogs/ClickHouse, Prometheus, Grafana, MCP) | `.env.example`, `./scripts/up.sh --backend ...`, `--profile demo` |
+| `nxtflow-enricher` | Sampling scaler, `up`/`down`/`lan` classifier, 5-tuple pre-NAT reverse-correlation, 7-tier host resolver, multi-backend shipper | `:8081` (`/ingest`, `/healthz`, `/readyz`), `:9090` (`/metrics`) |
+| `nxtflow-ui` | Interactive Kentik/Netdata-style web dashboard (Flow Explorer, Host Deep-Dive drawer, Host Sankey, Host Directory) | `:8080` (Helm `ui.enabled`), `:8082` (Compose `--profile ui`), `/healthz` |
+| `docker-compose.yml` | Turnkey Docker Compose stack (GoFlow2, Enricher, Loki/VictoriaLogs/ClickHouse, Prometheus, Grafana, UI, MCP) | `.env.example`, `./scripts/up.sh --backend ...`, `--profile ui`, `--profile demo` |
 | `charts/nxtflow` | Multi-backend Helm chart (`standalone`, `integrated`, `collector-only`) | Helm v4, OCI `ghcr.io/nertwork/charts/nxtflow` |
-| `nxtflow-overview*.json` | 18-panel multi-site Grafana dashboards for Loki, VictoriaLogs, and ClickHouse | Grafana 10–13 (`volkovlabs-echarts-panel` + backend plugins) |
+| `nxtflow-overview*.json` | Multi-site Grafana dashboards with click-to-drill-down `dataLinks` and `Host & Flow Deep-Dive` | Grafana 10–13 (`volkovlabs-echarts-panel` + backend plugins) |
 | `nxtflow` CLI | Fast terminal traffic inspection with table and `--json` output | 11 subcommands (`status`, `summary`, `top-talkers`, `host`, `sessions`, ...) |
 | `nxtflow-mcp` | Read-only FastMCP server (`stdio` and `streamable-http`) | 10 bounded tools + `/healthz` |
 | `skills/nxtflow/SKILL.md` | AgentSkills.io portable skill for Gemini, Claude, OpenCode, and Codex | `<150`-token workflow |

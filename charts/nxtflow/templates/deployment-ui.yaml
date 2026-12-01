@@ -1,0 +1,219 @@
+{{- if .Values.ui.enabled -}}
+{{- include "nxtflow.validateConfig" . -}}
+{{- $backend := include "nxtflow.storageBackend" . -}}
+{{- if and (eq $backend "loki") (not (include "nxtflow.lokiBundled" .)) (empty .Values.externalLoki.url) -}}
+{{- fail "Invalid configuration: ui.enabled=true requires either bundled Loki (tags.standalone=true) or externalLoki.url." -}}
+{{- else if and (eq $backend "victorialogs") (not (include "nxtflow.victorialogsBundled" .)) (empty ((.Values.externalVictoriaLogs).url)) -}}
+{{- fail "Invalid configuration: ui.enabled=true requires either bundled VictoriaLogs (tags.standalone=true) or externalVictoriaLogs.url." -}}
+{{- else if and (eq $backend "clickhouse") (not (include "nxtflow.clickhouseBundled" .)) (empty ((.Values.externalClickHouse).url)) -}}
+{{- fail "Invalid configuration: ui.enabled=true requires either bundled ClickHouse (tags.standalone=true) or externalClickHouse.url." -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nxtflow.fullname" . }}-ui
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nxtflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ui
+spec:
+  replicas: {{ .Values.ui.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "nxtflow.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ui
+  template:
+    metadata:
+      labels:
+        {{- include "nxtflow.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ui
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: ui
+          image: "{{ .Values.ui.image.repository }}:{{ .Values.ui.image.tag | default (printf "v%s" (trimPrefix "v" .Chart.AppVersion)) }}"
+          imagePullPolicy: {{ .Values.ui.image.pullPolicy }}
+          command:
+            - "nxtflow-ui"
+          args:
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - {{ .Values.ui.port | quote }}
+          env:
+            - name: NXTFLOW_BACKEND
+              value: {{ $backend | quote }}
+            - name: NXTFLOW_JOB
+              value: {{ .Values.collector.job | quote }}
+            {{- $caFile := include "nxtflow.effectiveCaFile" . }}
+            - name: NXTFLOW_TLS_VERIFY
+              {{- if include "nxtflow.effectiveTlsInsecureSkipVerify" . }}
+              value: "false"
+              {{- else if $caFile }}
+              value: {{ $caFile | quote }}
+              {{- else }}
+              value: "true"
+              {{- end }}
+            - name: NXTFLOW_EXCLUDED_HOSTS
+              value: {{ join "," .Values.enricher.classification.excludedHosts | quote }}
+            {{- if eq $backend "loki" }}
+            - name: NXTFLOW_LOKI_URL
+              value: {{ include "nxtflow.lokiUrl" . | quote }}
+            {{- if .Values.externalLoki.tenantId }}
+            - name: NXTFLOW_LOKI_TENANT_ID
+              value: {{ .Values.externalLoki.tenantId | quote }}
+            {{- end }}
+            {{- if or (include "nxtflow.hasInlineLokiAuth" .) .Values.externalLoki.auth.existingSecret }}
+            {{- if and .Values.externalLoki.auth.existingSecret .Values.externalLoki.auth.username }}
+            - name: NXTFLOW_LOKI_USER
+              value: {{ .Values.externalLoki.auth.username | quote }}
+            {{- else if or .Values.externalLoki.auth.existingSecret .Values.externalLoki.auth.username }}
+            - name: NXTFLOW_LOKI_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.lokiAuthSecretName" . }}
+                  key: username
+                  optional: true
+            {{- end }}
+            {{- if or .Values.externalLoki.auth.existingSecret .Values.externalLoki.auth.password }}
+            - name: NXTFLOW_LOKI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.lokiAuthSecretName" . }}
+                  key: password
+                  optional: true
+            {{- end }}
+            {{- if or .Values.externalLoki.auth.existingSecret .Values.externalLoki.auth.bearerToken }}
+            - name: NXTFLOW_LOKI_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.lokiAuthSecretName" . }}
+                  key: bearerToken
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- else if eq $backend "victorialogs" }}
+            - name: NXTFLOW_VICTORIALOGS_URL
+              value: {{ include "nxtflow.victorialogsUrl" . | quote }}
+            {{- if (.Values.externalVictoriaLogs).accountId }}
+            - name: NXTFLOW_VICTORIALOGS_ACCOUNT_ID
+              value: {{ .Values.externalVictoriaLogs.accountId | quote }}
+            {{- end }}
+            {{- if (.Values.externalVictoriaLogs).projectId }}
+            - name: NXTFLOW_VICTORIALOGS_PROJECT_ID
+              value: {{ .Values.externalVictoriaLogs.projectId | quote }}
+            {{- end }}
+            {{- if or (include "nxtflow.hasInlineVictoriaLogsAuth" .) ((.Values.externalVictoriaLogs).auth).existingSecret }}
+            {{- if and ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
+            - name: NXTFLOW_VICTORIALOGS_USERNAME
+              value: {{ .Values.externalVictoriaLogs.auth.username | quote }}
+            {{- else if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
+            - name: NXTFLOW_VICTORIALOGS_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.victorialogsAuthSecretName" . }}
+                  key: username
+                  optional: true
+            {{- end }}
+            {{- if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).password }}
+            - name: NXTFLOW_VICTORIALOGS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.victorialogsAuthSecretName" . }}
+                  key: password
+                  optional: true
+            {{- end }}
+            {{- if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).bearerToken }}
+            - name: NXTFLOW_VICTORIALOGS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.victorialogsAuthSecretName" . }}
+                  key: bearerToken
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- else if eq $backend "clickhouse" }}
+            - name: NXTFLOW_CLICKHOUSE_URL
+              value: {{ include "nxtflow.clickhouseUrl" . | quote }}
+            - name: NXTFLOW_CLICKHOUSE_DATABASE
+              value: {{ include "nxtflow.clickhouseDatabase" . | quote }}
+            - name: NXTFLOW_CLICKHOUSE_TABLE
+              value: {{ include "nxtflow.clickhouseTable" . | quote }}
+            - name: NXTFLOW_CLICKHOUSE_TTL_DAYS
+              value: {{ include "nxtflow.clickhouseTtlDays" . | quote }}
+            {{- $chBundled := include "nxtflow.clickhouseBundled" . }}
+            {{- if or (include "nxtflow.hasInlineClickHouseAuth" .) (and (not $chBundled) ((.Values.externalClickHouse).auth).existingSecret) }}
+            {{- if and (not $chBundled) ((.Values.externalClickHouse).auth).existingSecret ((.Values.externalClickHouse).auth).username }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              value: {{ .Values.externalClickHouse.auth.username | quote }}
+            {{- else }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.clickhouseAuthSecretName" . }}
+                  key: username
+                  optional: true
+            {{- end }}
+            - name: NXTFLOW_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.clickhouseAuthSecretName" . }}
+                  key: password
+                  optional: true
+            {{- else }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              value: {{ include "nxtflow.clickhouseUsername" . | quote }}
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ui.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          {{- $caCfgMap := include "nxtflow.effectiveCaConfigMap" . }}
+          {{- if or $caCfgMap .Values.ui.extraVolumeMounts }}
+          volumeMounts:
+            {{- if $caCfgMap }}
+            - name: {{ ternary "external-loki-ca" "external-backend-ca" (eq $backend "loki") }}
+              mountPath: {{ dir $caFile | quote }}
+              readOnly: true
+            {{- end }}
+            {{- with .Values.ui.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+      {{- if or $caCfgMap .Values.ui.extraVolumes }}
+      volumes:
+        {{- if $caCfgMap }}
+        - name: {{ ternary "external-loki-ca" "external-backend-ca" (eq $backend "loki") }}
+          configMap:
+            name: {{ $caCfgMap }}
+        {{- end }}
+        {{- with .Values.ui.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+{{- end }}

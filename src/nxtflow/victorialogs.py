@@ -477,16 +477,24 @@ class VictoriaLogsClient:
 
     def get_search_data(
         self,
-        term: str,
+        term: str = "",
         range_str: str = "5m",
         n: int = 20,
         site_val: str | None = None,
+        dir_val: str | None = None,
+        peer_term: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
-        base_sel = self._base_filter(None, site_val)
-        match = self._search_match_filter(term)
-        lines = self.log_query(f"{base_sel} {match}", range_str=range_str, limit=500)
+        base_sel = self._base_filter(dir_val, site_val)
+        parts = [base_sel]
+        cleaned_term = str(term or "").strip()
+        if cleaned_term:
+            parts.append(self._search_match_filter(cleaned_term))
+        cleaned_peer = str(peer_term or "").strip()
+        if cleaned_peer:
+            parts.append(self._search_match_filter(cleaned_peer))
+        lines = self.log_query(" ".join(parts), range_str=range_str, limit=max(500, n))
         return len(lines), lines[:n]
 
     def get_directory_data(

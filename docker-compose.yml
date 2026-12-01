@@ -287,6 +287,53 @@ services:
     networks:
       - nxtflow
 
+  nxtflow-ui:
+    image: ghcr.io/nertwork/nxtflow-mcp:${NXTFLOW_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.mcp
+    profiles: ["ui"]
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_started
+        required: false
+      victorialogs:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
+    entrypoint: []
+    command:
+      - "nxtflow-ui"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+    environment:
+      NXTFLOW_BACKEND: ${NXTFLOW_BACKEND:-loki}
+      NXTFLOW_LOKI_URL: http://loki:3100
+      NXTFLOW_VICTORIALOGS_URL: ${NXTFLOW_VICTORIALOGS_URL:-http://victorialogs:9428}
+      NXTFLOW_CLICKHOUSE_URL: ${NXTFLOW_CLICKHOUSE_URL:-http://clickhouse:8123}
+      NXTFLOW_CLICKHOUSE_DATABASE: ${NXTFLOW_CLICKHOUSE_DATABASE:-nxtflow}
+      NXTFLOW_CLICKHOUSE_TABLE: ${NXTFLOW_CLICKHOUSE_TABLE:-flows}
+      NXTFLOW_CLICKHOUSE_USER: ${NXTFLOW_CLICKHOUSE_USER:-default}
+      NXTFLOW_CLICKHOUSE_PASSWORD: ${NXTFLOW_CLICKHOUSE_PASSWORD:-nxtflow}
+      NXTFLOW_JOB: ${NXTFLOW_JOB:-nxtflow}
+      NXTFLOW_TLS_VERIFY: "true"
+      NXTFLOW_EXCLUDED_HOSTS: "multicast,link-local"
+    ports:
+      - "${NXTFLOW_BIND_IP:-0.0.0.0}:${NXTFLOW_UI_PORT:-8082}:8080"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - nxtflow
+
   demo-generator:
     image: ghcr.io/nertwork/nxtflow-enricher:${NXTFLOW_IMAGE_TAG:-latest}
     build:

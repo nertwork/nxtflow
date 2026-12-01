@@ -160,7 +160,10 @@ class LokiClient:
 
     def check_readiness(self) -> list[str]:
         """Verify Loki API reachability using /loki/api/v1/label/site/values (never /ready)."""
-        resp = self.request("/loki/api/v1/label/site/values")
+        resp = self.request(
+            "/loki/api/v1/label/site/values",
+            {"query": f"{{{self._job_matcher()}}}"},
+        )
         data = resp.get("data", [])
         return [str(s) for s in data] if isinstance(data, list) else []
 
@@ -465,7 +468,7 @@ class LokiClient:
         range_str = validate_range(range_str)
         safe_name = sanitize_logql_regex(name)
         sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}` | json', range_str, 500)
+        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}`', range_str, 500)
         return aggregate_host_flows(name, lines)
 
     def get_sessions_data(
@@ -479,21 +482,29 @@ class LokiClient:
         limit = max(1, int(limit))
         safe_name = sanitize_logql_regex(name)
         sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}` | json', range_str, 1000)
+        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}`', range_str, 1000)
         return aggregate_sessions(lines, limit=limit)
 
     def get_search_data(
         self,
-        term: str,
+        term: str = "",
         range_str: str = "5m",
         n: int = 20,
         site_val: str | None = None,
+        dir_val: str | None = None,
+        peer_term: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
-        safe_term = sanitize_logql_regex(term)
-        sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_term}` | json', range_str, 500)
+        sel = self._stream_selector(dir_val, site_val)
+        expr = f"{{{self._job_matcher()}, {sel}}}"
+        cleaned_term = str(term or "").strip()
+        if cleaned_term:
+            expr += f" |~ `{sanitize_logql_regex(cleaned_term)}`"
+        cleaned_peer = str(peer_term or "").strip()
+        if cleaned_peer:
+            expr += f" |~ `{sanitize_logql_regex(cleaned_peer)}`"
+        lines = self.log_query(expr, range_str, max(500, n))
         return len(lines), lines[:n]
 
     def get_directory_data(
@@ -505,5 +516,5 @@ class LokiClient:
         range_str = validate_range(range_str)
         limit = max(1, int(limit))
         sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} | json', range_str, limit)
+        lines = self.log_query(f"{{{self._job_matcher()}, {sel}}}", range_str, limit)
         return build_directory_map(lines)

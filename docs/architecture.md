@@ -13,9 +13,12 @@ flowchart TD
   C -->|backend: clickhouse| D3["ClickHouse (MergeTree JSONEachRow gzip)"]
   C -->|Shipper mode: alloy| E["Grafana Alloy Sidecar -> Loki"]
   C -->|:9090/metrics| F["Prometheus / ServiceMonitor"]
-  D1 --> G["Grafana Dashboard (nxtflow-overview)"]
+  D1 --> G["Grafana Dashboard (dataLinks + Host & Flow Deep-Dive)"]
   D2 --> G
   D3 --> G
+  D1 --> U["nxtflow-ui (Interactive Explorer & Host Drawer)"]
+  D2 --> U
+  D3 --> U
   D1 --> H["nxtflow CLI & nxtflow-mcp"]
   D2 --> H
   D3 --> H
@@ -27,8 +30,22 @@ Upstream `netsampler/goflow2:v2.2.7` writes newline-delimited JSON flows via `-t
 
 `nxtflow-enricher` concurrently runs:
 
-- **File Tailer (`ingest.file.enabled: true`):** Tracks inode and byte offset in `positionFile`, automatically handles log truncation (`truncateAtBytes`), and survives pod restarts cleanly.
+- **File Tailer (`ingest.file.enabled: true`):** Buffers partial lines until `\n`, tracks inode and byte offset in `positionFile`, automatically handles log truncation (`truncateAtBytes`), and survives pod restarts cleanly.
 - **HTTP Ingest (`ingest.http.enabled: true` on `:8081`):** Exposes `POST /ingest`, `POST /ingest/goflow2` (single JSON, array, NDJSON, or gzip; RFC 7230 chunked transfer supported), `GET /healthz`, and `GET /readyz`.
+
+## 5-Tuple Pre-NAT Reverse-Correlation (`classification.natCorrelation`)
+
+Routers exporting NetFlow v9/IPFIX pre-NAT often report outbound flows as `internal-host -> external-cdn` (`192.168.1.50:51234 -> 198.51.100.20:443`) while reporting the return inbound flow against the router's public WAN IP (`198.51.100.20:443 -> 203.0.113.1:51234`, `external-cdn -> wan-gateway`).
+
+When `classification.natCorrelation.enabled: true` (default, `ttlSeconds: 600`, `maxEntries: 100000`), `nxtflow-enricher` pre-indexes outbound private-local flows in each batch into a thread-safe bounded TTL map keyed by `(remote_ip, remote_port, local_port, proto) -> local_ip`. When a matching inbound flow arrives destined for an IP in `classification.wanIps` (or carries `post_nat_dst_addr`), the enricher:
+
+1. Preserves the WAN interface alias in `nat_dst` (for example `"wan-gateway"`).
+2. Rewrites `dst_addr` to the correlated internal IP and resolves `dst_host` (for example `"workstation-1"`).
+3. Retains `dir: "down"` and increments `nxtflow_nat_correlated_flows_total`.
+
+In `nxtflow-ui`, correlated flows render as `external-cdn -> (via wan-gateway) -> workstation-1` with clickable host pills on every endpoint.
+
+> **Multi-site `wanIps` tip:** Keep `classification.wanIps` scoped strictly to each site's own WAN IPs (put remote sites' public IPs in `resolution.staticHosts` instead) so site-to-site WAN traffic stays classified as `up`/`down` rather than `lan`.
 
 ## 7-Tier Host Resolution
 
@@ -61,7 +78,7 @@ Loki streams use strictly three labels to prevent index cardinality growth:
 {job="nxtflow", site="<collector.site>", dir="up|down|lan"}
 ```
 
-Each JSON log line contains 11 fields (plus optional `sampler_address` when `collector.includeSamplerLabel: true`):
+Each JSON log line contains 11 core fields (plus optional `nat_dst` when 5-tuple NAT reverse-correlation matches a WAN download, and optional `sampler_address` when `collector.includeSamplerLabel: true`):
 
 | Field | Type | Description |
 |---|---|---|
@@ -71,6 +88,7 @@ Each JSON log line contains 11 fields (plus optional `sampler_address` when `col
 | `dst_addr` | string | Destination IPv4/IPv6 address |
 | `src_host` | string | Resolved source hostname or label |
 | `dst_host` | string | Resolved destination hostname or label |
+| `nat_dst` | string | Optional original WAN interface alias when pre-NAT correlated |
 | `proto` | string | Normalized protocol (`TCP`, `UDP`, `ICMP`, ...) |
 | `src_port` | integer | Source TCP/UDP port |
 | `dst_port` | integer | Destination TCP/UDP port |
@@ -81,6 +99,7 @@ Each JSON log line contains 11 fields (plus optional `sampler_address` when `col
 
 - `nxtflow_flows_received_total{site, dir, proto}` (Counter)
 - `nxtflow_bytes_total{site, dir, proto}` (Counter)
+- `nxtflow_nat_correlated_flows_total` (Counter)
 - `nxtflow_loki_push_requests_total{status}` (Counter)
 - `nxtflow_loki_push_errors_total` (Counter)
 - `nxtflow_backend_push_requests_total{backend, status}` (Counter)

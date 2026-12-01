@@ -273,12 +273,25 @@ def test_victorialogs_all_10_query_methods_and_errors(tmp_path: Path) -> None:
 
         host = client.get_host_data("web-1")
         assert host is not None and host["flows"] == 1 and host["bytes"] == 1024
+        assert host["ips"] == [{"ip": "192.168.1.10", "bytes": 1024}]
 
         sessions = client.get_sessions_data("web-1")
         assert sessions[0]["dst"] == "cloudflare-dns" and sessions[0]["bytes"] == 1024
+        assert sessions[0]["src_addr"] == "192.168.1.10"
+        assert sessions[0]["dst_addr"] == "1.1.1.1"
 
         total, rows = client.get_search_data("cloudflare", n=5)
         assert total == 1 and rows[0]["dst_port"] == 53 and rows[0]["bytes"] == 1024
+
+        total_lan, _ = client.get_search_data("", n=5, site_val="edge-a", dir_val="lan")
+        assert total_lan == 1
+        assert 'dir:="lan"' in srv.queries[-1] and 'site:="edge-a"' in srv.queries[-1]
+        assert "OR" not in srv.queries[-1]
+
+        total_pair, _ = client.get_search_data("web-1", n=5, dir_val="up", peer_term="cloudflare")
+        assert total_pair == 1
+        assert 'dir:="up"' in srv.queries[-1]
+        assert srv.queries[-1].count("src_host:~") == 2
 
         directory = client.get_directory_data()
         assert directory == {"1.1.1.1": "cloudflare-dns", "192.168.1.10": "web-1"}

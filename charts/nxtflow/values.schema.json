@@ -121,6 +121,27 @@
     "enricher": {
       "type": "object",
       "properties": {
+        "classification": {
+          "type": "object",
+          "properties": {
+            "natCorrelation": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "ttlSeconds": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "maxEntries": {
+                  "type": "integer",
+                  "minimum": 100
+                }
+              }
+            }
+          }
+        },
         "sampling": {
           "type": "object",
           "properties": {
@@ -238,6 +259,55 @@
         },
         "statelessHttp": {
           "type": "boolean"
+        },
+        "extraVolumes": {
+          "type": "array"
+        },
+        "extraVolumeMounts": {
+          "type": "array"
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
         },
         "extraVolumes": {
           "type": "array"

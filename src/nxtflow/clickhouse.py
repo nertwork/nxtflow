@@ -508,14 +508,14 @@ class ClickHouseClient:
         params["term"] = cleaned
         params["limit"] = limit
         sql = (
-            f"SELECT site, src_host, dst_host, dst_port, proto, "
+            f"SELECT site, src_host, dst_host, src_addr, dst_addr, dst_port, proto, "
             f"count() AS flows, sum(bytes) AS total_bytes "
             f"FROM {self._table_ref} WHERE {where_sql} AND ("
             f"positionCaseInsensitive(src_host, {{term:String}}) > 0 OR "
             f"positionCaseInsensitive(dst_host, {{term:String}}) > 0 OR "
             f"positionCaseInsensitive(src_addr, {{term:String}}) > 0 OR "
             f"positionCaseInsensitive(dst_addr, {{term:String}}) > 0"
-            f") GROUP BY site, src_host, dst_host, dst_port, proto "
+            f") GROUP BY site, src_host, dst_host, dst_port, proto, src_addr, dst_addr "
             f"ORDER BY total_bytes DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         rows = self.query_sql(sql, params)
@@ -524,6 +524,8 @@ class ClickHouseClient:
                 "site": str(r.get("site") or "?"),
                 "src": str(r.get("src_host") or ""),
                 "dst": str(r.get("dst_host") or ""),
+                "src_addr": str(r.get("src_addr") or ""),
+                "dst_addr": str(r.get("dst_addr") or ""),
                 "port": "" if r.get("dst_port") is None else str(r.get("dst_port")),
                 "proto": str(r.get("proto") or ""),
                 "flows": safe_int(r.get("flows"), 0),
@@ -532,33 +534,49 @@ class ClickHouseClient:
             for r in rows
         ]
 
+    @staticmethod
+    def _search_term_clause(param_name: str) -> str:
+        p = f"{{{param_name}:String}}"
+        return (
+            f"("
+            f"positionCaseInsensitive(src_host, {p}) > 0 OR "
+            f"positionCaseInsensitive(dst_host, {p}) > 0 OR "
+            f"positionCaseInsensitive(src_addr, {p}) > 0 OR "
+            f"positionCaseInsensitive(dst_addr, {p}) > 0 OR "
+            f"positionCaseInsensitive(proto, {p}) > 0 OR "
+            f"positionCaseInsensitive(toString(src_port), {p}) > 0 OR "
+            f"positionCaseInsensitive(toString(dst_port), {p}) > 0"
+            f")"
+        )
+
     def get_search_data(
         self,
-        term: str,
+        term: str = "",
         range_str: str = "5m",
         n: int = 20,
         site_val: str | None = None,
+        dir_val: str | None = None,
+        peer_term: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
-        cleaned = str(term).strip()
-        if not cleaned:
-            raise ValueError("Search or host filter term cannot be empty")
-        where_sql, params = self._base_where(range_str, dir_val=None, site_val=site_val)
-        params["term"] = cleaned
-        params["limit"] = 500
+        where_sql, params = self._base_where(range_str, dir_val=dir_val, site_val=site_val)
+        clauses = [where_sql]
+        cleaned_term = str(term or "").strip()
+        if cleaned_term:
+            params["term"] = cleaned_term
+            clauses.append(self._search_term_clause("term"))
+        cleaned_peer = str(peer_term or "").strip()
+        if cleaned_peer:
+            params["peer"] = cleaned_peer
+            clauses.append(self._search_term_clause("peer"))
+        params["limit"] = max(500, n)
+        full_where = " AND ".join(clauses)
         sql = (
             f"SELECT ts, job, site, dir, bytes, packets, src_addr, dst_addr, "
             f"src_host, dst_host, proto, src_port, dst_port "
-            f"FROM {self._table_ref} WHERE {where_sql} AND ("
-            f"positionCaseInsensitive(src_host, {{term:String}}) > 0 OR "
-            f"positionCaseInsensitive(dst_host, {{term:String}}) > 0 OR "
-            f"positionCaseInsensitive(src_addr, {{term:String}}) > 0 OR "
-            f"positionCaseInsensitive(dst_addr, {{term:String}}) > 0 OR "
-            f"positionCaseInsensitive(proto, {{term:String}}) > 0 OR "
-            f"positionCaseInsensitive(toString(src_port), {{term:String}}) > 0 OR "
-            f"positionCaseInsensitive(toString(dst_port), {{term:String}}) > 0"
-            f") ORDER BY ts DESC LIMIT {{limit:UInt32}} FORMAT JSON"
+            f"FROM {self._table_ref} WHERE {full_where} "
+            f"ORDER BY ts DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         lines = [_normalize_ch_row(r) for r in self.query_sql(sql, params)]
         return len(lines), lines[:n]

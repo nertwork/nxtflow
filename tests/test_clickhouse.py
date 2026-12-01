@@ -138,6 +138,8 @@ class _MockClickHouseServer:
                             "site": "edge-a",
                             "src_host": "web-1",
                             "dst_host": "cloudflare-dns",
+                            "src_addr": "192.168.1.10",
+                            "dst_addr": "1.1.1.1",
                             "dst_port": 53,
                             "proto": "UDP",
                             "flows": "2",
@@ -298,16 +300,33 @@ def test_clickhouse_all_10_query_methods_parameterization_and_errors(tmp_path: P
 
         # Verify SQL injection attempt stays strictly in HTTP param_* query parameters
         injection = "web-1'; DROP TABLE flows; --"
-        host = client.get_host_data(injection)
-        assert host is not None and host["flows"] == 1
+        host_inj = client.get_host_data(injection)
+        assert host_inj is not None and host_inj["flows"] == 1
         assert "DROP TABLE" not in srv.sql_queries[-1]
         assert srv.query_params[-1]["param_term"] == [injection]
 
+        host = client.get_host_data("web-1")
+        assert host is not None and host["ips"] == [{"ip": "192.168.1.10", "bytes": 1024}]
+
         sessions = client.get_sessions_data("web-1")
         assert sessions[0]["dst"] == "cloudflare-dns" and sessions[0]["flows"] == 2 and sessions[0]["bytes"] == 1024
+        assert sessions[0]["src_addr"] == "192.168.1.10"
+        assert sessions[0]["dst_addr"] == "1.1.1.1"
 
         total, rows = client.get_search_data("cloudflare", n=5)
         assert total == 1 and rows[0]["bytes"] == 1024 and rows[0]["dst_port"] == 53
+
+        total_empty, _ = client.get_search_data("", n=5, site_val="edge-a", dir_val="lan")
+        assert total_empty == 1
+        assert srv.query_params[-1]["param_dir"] == ["lan"]
+        assert srv.query_params[-1]["param_site"] == ["edge-a"]
+        assert "param_term" not in srv.query_params[-1]
+
+        total_pair, _ = client.get_search_data("web-1", n=5, dir_val="up", peer_term="cloudflare")
+        assert total_pair == 1
+        assert srv.query_params[-1]["param_dir"] == ["up"]
+        assert srv.query_params[-1]["param_term"] == ["web-1"]
+        assert srv.query_params[-1]["param_peer"] == ["cloudflare"]
 
         directory = client.get_directory_data()
         assert directory == {"1.1.1.1": "cloudflare-dns", "192.168.1.10": "web-1"}

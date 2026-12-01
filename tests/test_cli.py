@@ -858,3 +858,69 @@ def test_url_sanitization_and_header_injection_guards() -> None:
         err_client.check_readiness()
     assert "redactme" not in str(exc_info.value)
     assert "http://127.0.0.1:1" in str(exc_info.value)
+
+
+def test_loki_log_queries_omit_json_and_support_search_and_ips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nxtflow.backends import aggregate_sessions
+    from nxtflow.config import NxtflowConfig
+
+    with _MockLokiServer() as srv:
+        client = LokiClient(NxtflowConfig(loki_url=srv.url, job="customflow"))
+
+        assert client.check_readiness() == ["edge-a", "edge-b"]
+        assert srv.queries[-1] == '{job="customflow"}'
+
+        host = client.get_host_data("web-1")
+        assert host is not None
+        assert host["ips"] == [{"ip": "192.168.1.10", "bytes": 1024}]
+        assert "| json" not in srv.queries[-1]
+
+        sessions = client.get_sessions_data("web-1")
+        assert sessions[0]["src_addr"] == "192.168.1.10"
+        assert sessions[0]["dst_addr"] == "1.1.1.1"
+        assert "| json" not in srv.queries[-1]
+
+        directory = client.get_directory_data()
+        assert directory == {"1.1.1.1": "cloudflare-dns", "192.168.1.10": "web-1"}
+        assert "| json" not in srv.queries[-1]
+
+        total, rows = client.get_search_data("", range_str="15m", n=10, site_val="edge-a", dir_val="lan")
+        assert total == 1 and len(rows) == 1
+        q_empty = srv.queries[-1]
+        assert "| json" not in q_empty
+        assert "|~" not in q_empty
+        assert 'dir="lan"' in q_empty
+        assert 'site="edge-a"' in q_empty
+
+        total2, rows2 = client.get_search_data("web-1", dir_val="up", peer_term="cloudflare")
+        assert total2 == 1 and len(rows2) == 1
+        q_pair = srv.queries[-1]
+        assert "| json" not in q_pair
+        assert 'dir="up"' in q_pair
+        assert q_pair.count("|~") == 2
+        assert "cloudflare" in q_pair
+
+        with pytest.raises(ValueError, match="Invalid direction"):
+            client.get_search_data("web-1", dir_val="sideways")
+
+    # Verify aggregate_sessions preserves nat_dst when present
+    nat_sessions = aggregate_sessions(
+        [
+            {
+                "site": "home1",
+                "src_host": "backblaze",
+                "dst_host": "pxbu01",
+                "src_addr": "149.137.136.9",
+                "dst_addr": "172.28.255.8",
+                "nat_dst": "wan-frontier",
+                "dst_port": 57532,
+                "proto": "TCP",
+                "bytes": 4096,
+            }
+        ]
+    )
+    assert nat_sessions[0]["src_addr"] == "149.137.136.9"
+    assert nat_sessions[0]["dst_addr"] == "172.28.255.8"
+    assert nat_sessions[0]["nat_dst"] == "wan-frontier"

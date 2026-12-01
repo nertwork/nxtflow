@@ -126,6 +126,8 @@ def test_values_schema_valid_and_rejects_invalid() -> None:
     invalid_cases = [
         {"enricher": {"shipper": {"mode": "kafka"}}},
         {"mcp": {"port": -5}},
+        {"ui": {"port": -5}},
+        {"ui": {"service": {"type": "Invalid"}}},
         {"grafana": {"sankey": {"engine": "unknown"}}},
         {"collector": {"goflow2": {"transport": "kafka"}}},
         {"storage": {"backend": "opensearch"}},
@@ -1023,3 +1025,134 @@ def test_helm_review_hardening_regressions() -> None:
         assert ch_ds["jsonData"]["host"] == exp_host
         assert ch_ds["jsonData"]["port"] == exp_port
         assert ch_ds["jsonData"]["secure"] is exp_secure
+
+
+def test_helm_ui_deployment_service_ingress_and_notes() -> None:
+    helm_bin = _require_helm()
+
+    # Default render keeps UI disabled (zero regression)
+    default_docs = _render_chart("rel")
+    default_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in default_docs}
+    assert ("Deployment", "rel-nxtflow-ui") not in default_names
+    assert ("Service", "rel-nxtflow-ui") not in default_names
+    assert ("Ingress", "rel-nxtflow-ui") not in default_names
+
+    # UI enabled in standalone Loki mode with custom port
+    ui_docs = _render_chart(
+        "rel",
+        "--set", "ui.enabled=true",
+        "--set", "ui.port=8088",
+        "--set", "ui.service.port=8088",
+    )
+    ui_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in ui_docs}
+    assert ("Deployment", "rel-nxtflow-ui") in ui_names
+    assert ("Service", "rel-nxtflow-ui") in ui_names
+    assert ("Ingress", "rel-nxtflow-ui") not in ui_names
+
+    ui_dep = next(d for d in ui_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "rel-nxtflow-ui")
+    ui_c = ui_dep["spec"]["template"]["spec"]["containers"][0]
+    assert ui_c["command"] == ["nxtflow-ui"]
+    assert ui_c["args"] == ["--host", "0.0.0.0", "--port", "8088"]
+    assert ui_c["ports"][0]["containerPort"] == 8088
+    assert ui_c["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
+    assert ui_c["readinessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
+    assert ui_c["securityContext"]["runAsNonRoot"] is True
+    assert ui_c["securityContext"]["allowPrivilegeEscalation"] is False
+    assert ui_c["securityContext"]["capabilities"]["drop"] == ["ALL"]
+    assert ui_c["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+    ui_env = {e["name"]: e.get("value") for e in ui_c["env"]}
+    assert ui_env["NXTFLOW_BACKEND"] == "loki"
+    assert ui_env["NXTFLOW_LOKI_URL"] == "http://rel-loki:3100"
+
+    ui_svc = next(d for d in ui_docs if d.get("kind") == "Service" and d["metadata"]["name"] == "rel-nxtflow-ui")
+    assert ui_svc["spec"]["type"] == "ClusterIP"
+    assert ui_svc["spec"]["ports"][0]["port"] == 8088
+    assert ui_svc["spec"]["ports"][0]["targetPort"] == "http"
+
+    # UI enabled with VictoriaLogs & ClickHouse + external CA ConfigMap
+    vl_ui_docs = _render_chart(
+        "vlui",
+        "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml"),
+        "--set", "ui.enabled=true",
+    )
+    vl_ui_dep = next(d for d in vl_ui_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "vlui-nxtflow-ui")
+    vl_ui_env = {e["name"]: e.get("value") for e in vl_ui_dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert vl_ui_env["NXTFLOW_BACKEND"] == "victorialogs"
+    assert vl_ui_env["NXTFLOW_VICTORIALOGS_URL"] == "http://vlui-nxtflow-victorialogs:9428"
+
+    ch_ui_docs = _render_chart(
+        "chui",
+        "--set", "tags.standalone=false",
+        "--set", "storage.backend=clickhouse",
+        "--set", "externalClickHouse.url=https://ch.example.com:8443",
+        "--set", "externalClickHouse.tls.existingCaConfigMap=ch-ca-cm",
+        "--set", "ui.enabled=true",
+    )
+    ch_ui_dep = next(d for d in ch_ui_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "chui-nxtflow-ui")
+    ch_ui_c = ch_ui_dep["spec"]["template"]["spec"]["containers"][0]
+    ch_ui_env = {e["name"]: e.get("value") for e in ch_ui_c["env"]}
+    assert ch_ui_env["NXTFLOW_BACKEND"] == "clickhouse"
+    assert ch_ui_env["NXTFLOW_CLICKHOUSE_URL"] == "https://ch.example.com:8443"
+    assert ch_ui_env["NXTFLOW_TLS_VERIFY"] == "/etc/nxtflow/ca/ca.crt"
+    assert any(v["name"] == "external-backend-ca" for v in ch_ui_dep["spec"]["template"]["spec"]["volumes"])
+
+    # UI ingress validation & rendering
+    for bad_args in (
+        ["--set", "ui.enabled=true", "--set", "ui.ingress.enabled=true"],
+        ["--set", "ui.enabled=true", "--set", "ui.ingress.enabled=true", "--set", "ui.ingress.hosts[0].host=ui.example.com"],
+    ):
+        res = subprocess.run([helm_bin, "template", "bad", str(CHART_DIR), *bad_args], capture_output=True, text=True, check=False)
+        assert res.returncode != 0
+
+    ing_docs = _render_chart(
+        "rel",
+        "--set", "ui.enabled=true",
+        "--set", "ui.ingress.enabled=true",
+        "--set", "ui.ingress.className=nginx",
+        "--set", "ui.ingress.hosts[0].host=nxtflow.example.com",
+        "--set", "ui.ingress.hosts[0].paths[0].path=/",
+        "--set", "ui.ingress.hosts[0].paths[0].pathType=Prefix",
+    )
+    ui_ing = next(d for d in ing_docs if d.get("kind") == "Ingress" and d["metadata"]["name"] == "rel-nxtflow-ui")
+    assert ui_ing["spec"]["ingressClassName"] == "nginx"
+    assert ui_ing["spec"]["rules"][0]["host"] == "nxtflow.example.com"
+    assert ui_ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["name"] == "rel-nxtflow-ui"
+    assert ui_ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["port"]["number"] == 8080
+
+    notes_tpl = (CHART_DIR / "templates" / "NOTES.txt").read_text(encoding="utf-8")
+    assert ".Values.ui.enabled" in notes_tpl
+    assert "-ui" in notes_tpl
+
+
+def test_grafana_dashboards_click_to_drill_down() -> None:
+    for fname in (
+        "nxtflow-overview.json",
+        "nxtflow-overview-victorialogs.json",
+        "nxtflow-overview-clickhouse.json",
+    ):
+        dash = json.loads((CHART_DIR / "files" / "dashboards" / fname).read_text(encoding="utf-8"))
+        by_id = {p["id"]: p for p in dash["panels"]}
+
+        for pid in (7, 8, 15):
+            links = by_id[pid]["fieldConfig"]["defaults"]["links"]
+            assert links, f"{fname} panel {pid} missing dataLinks"
+            assert "var-search=" in links[0]["url"]
+            assert "d/nxtflow-overview?" in links[0]["url"]
+
+        for pid, expected_cols in ((9, {"Source", "Destination"}), (16, {"Source", "Destination", "Port"})):
+            overrides = by_id[pid]["fieldConfig"]["overrides"]
+            linked_cols = {
+                ov["matcher"]["options"]: ov["properties"][0]["value"][0]["url"]
+                for ov in overrides
+                if ov.get("properties") and ov["properties"][0].get("id") == "links"
+            }
+            assert expected_cols <= set(linked_cols), f"{fname} panel {pid} missing link overrides for {expected_cols}"
+            for col in expected_cols:
+                assert "var-search=${__value.text}" in linked_cols[col]
+
+        deep_dive = by_id[20]
+        assert deep_dive["title"] == "Host & Flow Deep-Dive"
+        assert deep_dive["type"] == "table"
+        assert deep_dive["gridPos"]["y"] == 62
+        assert "search" in json.dumps(deep_dive["targets"])
+
