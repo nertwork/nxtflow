@@ -7,6 +7,7 @@ import json
 import shutil
 import struct
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ def _load_security_audit_module():
     spec = importlib.util.spec_from_file_location("security_audit", REPO_ROOT / "scripts" / "security_audit.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -448,6 +450,7 @@ def test_sync_gh_pages_rewrites_relative_examples_links(tmp_path: Path) -> None:
     spec = importlib.util.spec_from_file_location("sync_gh_pages", REPO_ROOT / ".github" / "scripts" / "sync_gh_pages.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
 
     exporters_md = (REPO_ROOT / "docs" / "exporters.md").read_text(encoding="utf-8")
@@ -583,6 +586,7 @@ def test_tier5_security_audit_patterns_and_sync_gh_pages_anchors(tmp_path: Path)
     spec_gh = importlib.util.spec_from_file_location("sync_gh_pages", REPO_ROOT / ".github" / "scripts" / "sync_gh_pages.py")
     assert spec_gh is not None and spec_gh.loader is not None
     mod_gh = importlib.util.module_from_spec(spec_gh)
+    sys.modules[spec_gh.name] = mod_gh
     spec_gh.loader.exec_module(mod_gh)
 
     md = (
