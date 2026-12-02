@@ -63,7 +63,7 @@ services:
       - nxtflow
 
   clickhouse:
-    image: clickhouse/clickhouse-server:25.8-alpine
+    image: clickhouse/clickhouse-server:26.7-alpine
     profiles: ["clickhouse"]
     restart: unless-stopped
     environment:
