@@ -1,6 +1,9 @@
-# Remote collector-only edge deployment shipping enriched flows to a central Loki
+# Remote collector-only edge deployment shipping enriched flows to a central VictoriaLogs instance
 tags:
   standalone: false
+
+storage:
+  backend: "victorialogs"
 
 collector:
   site: "branch-west"
@@ -9,8 +12,8 @@ collector:
     type: LoadBalancer
     externalTrafficPolicy: Local
 
-externalLoki:
-  url: "https://loki.example.com"
+externalVictoriaLogs:
+  url: "https://victorialogs.example.com"
 
 enricher:
   classification:

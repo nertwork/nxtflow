@@ -48,8 +48,8 @@ def test_compose_files_and_env_example_valid() -> None:
         "demo-generator",
     }
     assert expected_services <= set(services)
-    assert "profiles" not in services["loki"]
-    assert services["victorialogs"]["profiles"] == ["victorialogs"]
+    assert services["loki"]["profiles"] == ["loki"]
+    assert "profiles" not in services["victorialogs"]
     assert services["victorialogs"]["image"] == "victoriametrics/victoria-logs:v1.24.0-victorialogs"
     assert "/health" in " ".join(services["victorialogs"]["healthcheck"]["test"])
     assert services["clickhouse"]["profiles"] == ["clickhouse"]
@@ -61,6 +61,9 @@ def test_compose_files_and_env_example_valid() -> None:
     assert services["nxtflow-ui"]["command"] == ["nxtflow-ui", "--host", "0.0.0.0", "--port", "8080"]
     assert "/healthz" in " ".join(services["nxtflow-ui"]["healthcheck"]["test"])
     assert services["demo-generator"]["profiles"] == ["demo"]
+
+    for svc_name in ("enricher", "grafana", "nxtflow-mcp", "nxtflow-ui"):
+        assert services[svc_name]["environment"]["NXTFLOW_BACKEND"] == "${NXTFLOW_BACKEND:-victorialogs}"
 
     for svc_name in ("enricher", "nxtflow-mcp", "nxtflow-ui"):
         env = services[svc_name]["environment"]
@@ -74,6 +77,7 @@ def test_compose_files_and_env_example_valid() -> None:
             assert key in env, f"Missing {key} on {svc_name}"
 
     env_text = env_example_path.read_text(encoding="utf-8")
+    assert "NXTFLOW_BACKEND=victorialogs" in env_text
     for var in (
         "NXTFLOW_BACKEND",
         "NXTFLOW_GRAFANA_PORT",
@@ -132,7 +136,11 @@ def test_docker_compose_config_renders_cleanly() -> None:
     assert rendered["services"]["grafana"]["ports"][0]["target"] == 3030
     assert rendered["services"]["nxtflow-mcp"]["ports"][0]["target"] == 18000
     assert "18000" in rendered["services"]["nxtflow-mcp"]["command"]
-    assert "victorialogs" not in rendered["services"]
+    assert "victorialogs" in rendered["services"]
+    assert rendered["services"]["enricher"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
+    assert rendered["services"]["nxtflow-mcp"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
+    assert rendered["services"]["grafana"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
+    assert "loki" not in rendered["services"]
     assert "clickhouse" not in rendered["services"]
     assert "nxtflow-ui" not in rendered["services"]
 
@@ -160,27 +168,27 @@ def test_docker_compose_config_renders_cleanly() -> None:
     assert rendered_ui["services"]["nxtflow-ui"]["command"] == ["nxtflow-ui", "--host", "0.0.0.0", "--port", "8080"]
     assert rendered_ui["services"]["nxtflow-ui"]["environment"]["NXTFLOW_BACKEND"] == "clickhouse"
 
-    res_vl = subprocess.run(
+    res_loki = subprocess.run(
         [
             docker_bin,
             "compose",
             "--env-file",
             str(REPO_ROOT / ".env.example"),
             "--profile",
-            "victorialogs",
+            "loki",
             "config",
         ],
         cwd=REPO_ROOT,
-        env={**os.environ, "NXTFLOW_BACKEND": "victorialogs"},
+        env={**os.environ, "NXTFLOW_BACKEND": "loki"},
         capture_output=True,
         text=True,
         check=False,
     )
-    assert res_vl.returncode == 0, res_vl.stderr
-    rendered_vl = yaml.safe_load(res_vl.stdout)
-    assert "victorialogs" in rendered_vl["services"]
-    assert rendered_vl["services"]["enricher"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
-    assert rendered_vl["services"]["nxtflow-mcp"]["environment"]["NXTFLOW_BACKEND"] == "victorialogs"
+    assert res_loki.returncode == 0, res_loki.stderr
+    rendered_loki = yaml.safe_load(res_loki.stdout)
+    assert "loki" in rendered_loki["services"]
+    assert rendered_loki["services"]["enricher"]["environment"]["NXTFLOW_BACKEND"] == "loki"
+    assert rendered_loki["services"]["nxtflow-mcp"]["environment"]["NXTFLOW_BACKEND"] == "loki"
 
     res_ch = subprocess.run(
         [
@@ -215,7 +223,7 @@ def test_compose_supporting_configs_schema() -> None:
     assert enricher_cfg["ingest"]["file"]["enabled"] is True
     assert enricher_cfg["ingest"]["file"]["path"] == "/var/log/goflow2/raw.jsonl"
     assert enricher_cfg["shipper"]["mode"] == "direct"
-    assert enricher_cfg["shipper"]["backend"] == "loki"
+    assert enricher_cfg["shipper"]["backend"] == "victorialogs"
     assert enricher_cfg["shipper"]["loki"]["url"] == "http://loki:3100"
     assert enricher_cfg["shipper"]["victorialogs"]["url"] == "http://victorialogs:9428"
     assert enricher_cfg["shipper"]["clickhouse"]["url"] == "http://clickhouse:8123"
@@ -461,7 +469,7 @@ def test_up_verify_scripts_and_makefile_targets(tmp_path: Path) -> None:
         script = REPO_ROOT / "scripts" / script_name
         help_res = subprocess.run([str(script), "--help"], capture_output=True, text=True, check=False)
         assert help_res.returncode == 0, help_res.stderr
-        assert "loki|victorialogs|clickhouse" in help_res.stdout
+        assert "victorialogs|loki|clickhouse" in help_res.stdout
 
         bad_res = subprocess.run([str(script), "--backend", "invalid"], capture_output=True, text=True, check=False)
         assert bad_res.returncode != 0
@@ -504,7 +512,14 @@ def test_up_verify_scripts_and_makefile_targets(tmp_path: Path) -> None:
     assert esc_res.stdout == 'a\\"b\\\\c'
 
     makefile_text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    for target in ("up-victorialogs:", "up-clickhouse:", "verify-victorialogs:", "verify-clickhouse:"):
+    for target in (
+        "up-loki:",
+        "up-victorialogs:",
+        "up-clickhouse:",
+        "verify-loki:",
+        "verify-victorialogs:",
+        "verify-clickhouse:",
+    ):
         assert target in makefile_text, f"Missing Makefile target {target}"
 
 

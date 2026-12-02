@@ -115,6 +115,7 @@ def test_values_schema_valid_and_rejects_invalid() -> None:
 
     for fname in (
         "values-standalone.yaml",
+        "values-loki.yaml",
         "values-integrated.yaml",
         "values-collector-only.yaml",
         "values-victorialogs.yaml",
@@ -180,6 +181,7 @@ def test_helm_lint_all_modes() -> None:
     commands = [
         [helm_bin, "lint", str(CHART_DIR)],
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-standalone.yaml")],
+        [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-loki.yaml")],
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-integrated.yaml")],
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-collector-only.yaml")],
         [helm_bin, "lint", str(CHART_DIR), "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml")],
@@ -191,10 +193,11 @@ def test_helm_lint_all_modes() -> None:
 
 
 def test_helm_template_standalone_integrated_collector_and_variants() -> None:
-    # 1. Standalone mode
+    # 1. Standalone mode (VictoriaLogs default)
     sa_docs = _render_chart("nxt", "-f", str(EXAMPLES_DIR / "values-standalone.yaml"))
     sa_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in sa_docs}
-    assert ("StatefulSet", "nxt-loki") in sa_names
+    assert ("StatefulSet", "nxt-nxtflow-victorialogs") in sa_names
+    assert not any(k == "StatefulSet" and n.endswith("-loki") for k, n in sa_names if n)
     assert ("Deployment", "nxt-grafana") in sa_names
     assert ("Deployment", "nxt-prometheus-server") in sa_names
     assert ("Deployment", "nxt-nxtflow-collector") in sa_names
@@ -216,11 +219,25 @@ def test_helm_template_standalone_integrated_collector_and_variants() -> None:
     enricher_cfg = yaml.safe_load(enricher_cm["data"]["enricher.yaml"])
     assert enricher_cfg["ingest"]["file"]["enabled"] is True
     assert enricher_cfg["ingest"]["http"]["enabled"] is True
-    assert enricher_cfg["shipper"]["loki"]["url"] == "http://nxt-loki:3100"
+    assert enricher_cfg["shipper"]["backend"] == "victorialogs"
+    assert enricher_cfg["shipper"]["victorialogs"]["url"] == "http://nxt-nxtflow-victorialogs:9428"
 
     sa_dash_cm = next(d for d in sa_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "nxt-nxtflow-dashboard")
-    sa_dash = json.loads(sa_dash_cm["data"]["nxtflow-overview.json"])
-    assert sa_dash["panels"][0]["datasource"]["uid"] == "loki"
+    sa_dash = json.loads(sa_dash_cm["data"]["nxtflow-overview-victorialogs.json"])
+    assert sa_dash["panels"][0]["datasource"]["uid"] == "victorialogs"
+
+    # 1b. Standalone Loki mode (explicit values-loki.yaml)
+    loki_docs = _render_chart("rel", "-f", str(EXAMPLES_DIR / "values-loki.yaml"))
+    loki_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in loki_docs}
+    assert ("StatefulSet", "rel-loki") in loki_names
+    assert ("StatefulSet", "rel-nxtflow-victorialogs") not in loki_names
+    loki_enr_cm = next(d for d in loki_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-enricher")
+    loki_enr_cfg = yaml.safe_load(loki_enr_cm["data"]["enricher.yaml"])
+    assert loki_enr_cfg["shipper"]["backend"] == "loki"
+    assert loki_enr_cfg["shipper"]["loki"]["url"] == "http://rel-loki:3100"
+    loki_dash_cm = next(d for d in loki_docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "rel-nxtflow-dashboard")
+    loki_dash = json.loads(loki_dash_cm["data"]["nxtflow-overview.json"])
+    assert loki_dash["panels"][0]["datasource"]["uid"] == "loki"
 
     # 2. Integrated mode
     int_docs = _render_chart("rel", "-f", str(EXAMPLES_DIR / "values-integrated.yaml"))
@@ -273,14 +290,17 @@ def test_helm_negative_fail_guards() -> None:
     helm_bin = _require_helm()
     bad_cases = [
         ["--set", "tags.standalone=false"],
-        ["--set", "tags.standalone=true", "--set", "externalLoki.url=https://loki.example.com"],
+        ["--set", "tags.standalone=true", "--set", "externalVictoriaLogs.url=https://vl.example.com"],
         ["--set", "tags.standalone=false", "--set", "enricher.shipper.mode=file", "--set", "mcp.enabled=true"],
-        ["--set", "tags.standalone=false", "--set", "storage.backend=victorialogs"],
+        ["--set", "tags.standalone=false", "--set", "storage.backend=loki"],
+        ["--set", "tags.standalone=true", "--set", "storage.backend=loki"],
         [
             "--set", "tags.standalone=true",
-            "--set", "storage.backend=victorialogs",
-            "--set", "externalVictoriaLogs.url=https://vl.example.com",
+            "--set", "storage.backend=loki",
+            "--set", "bundled.loki.enabled=true",
+            "--set", "externalLoki.url=https://loki.example.com",
         ],
+        ["--set", "tags.standalone=false", "--set", "storage.backend=victorialogs"],
         ["--set", "storage.backend=victorialogs", "--set", "enricher.shipper.mode=alloy"],
         ["--set", "tags.standalone=false", "--set", "storage.backend=clickhouse"],
         [
@@ -289,11 +309,14 @@ def test_helm_negative_fail_guards() -> None:
             "--set", "externalClickHouse.url=https://ch.example.com:8443",
         ],
         ["--set", "storage.backend=clickhouse", "--set", "enricher.shipper.mode=alloy"],
-        ["--set", "tags.standalone=true", "--set", "storage.backend=victorialogs"],
-        ["--set", "tags.standalone=true", "--set", "storage.backend=clickhouse"],
         [
             "--set", "tags.standalone=true",
             "--set", "storage.backend=victorialogs",
+            "--set", "bundled.loki.enabled=true",
+        ],
+        [
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=clickhouse",
             "--set", "bundled.loki.enabled=true",
         ],
         [
@@ -307,15 +330,25 @@ def test_helm_negative_fail_guards() -> None:
         res = subprocess.run([helm_bin, "template", "bad", str(CHART_DIR), *args], capture_output=True, text=True, check=False)
         assert res.returncode != 0, f"Expected failure for {args}, but succeeded"
 
-    # CRITICAL #2: Verify error message explains bundled.loki.enabled=false and examples set it
+    # CRITICAL #2: Verify error message explains bundled.loki.enabled=false and default/examples set it
     vl_guard = subprocess.run(
-        [helm_bin, "template", "bad", str(CHART_DIR), "--set", "tags.standalone=true", "--set", "storage.backend=victorialogs"],
+        [
+            helm_bin, "template", "bad", str(CHART_DIR),
+            "--set", "tags.standalone=true",
+            "--set", "storage.backend=victorialogs",
+            "--set", "bundled.loki.enabled=true",
+        ],
         capture_output=True,
         text=True,
         check=False,
     )
     assert vl_guard.returncode != 0
     assert "bundled.loki.enabled=false" in vl_guard.stderr
+    default_vals = yaml.safe_load((CHART_DIR / "values.yaml").read_text(encoding="utf-8"))
+    assert default_vals["storage"]["backend"] == "victorialogs"
+    assert default_vals["bundled"]["loki"]["enabled"] is False
+    assert default_vals["bundled"]["victorialogs"]["enabled"] is None
+    assert "victoriametrics-logs-datasource" in default_vals["grafana"]["plugins"]
     for example_file in ("values-victorialogs.yaml", "values-clickhouse.yaml"):
         example_vals = yaml.safe_load((EXAMPLES_DIR / example_file).read_text(encoding="utf-8"))
         assert example_vals["bundled"]["loki"]["enabled"] is False
@@ -344,6 +377,8 @@ def test_helm_partial_standalone_datasources() -> None:
         "rel",
         "--set",
         "tags.standalone=true",
+        "--set",
+        "storage.backend=loki",
         "--set",
         "bundled.loki.enabled=false",
         "--set",
@@ -375,6 +410,8 @@ def test_helm_partial_standalone_datasources() -> None:
         "rel",
         "--set",
         "tags.standalone=true",
+        "--set",
+        "storage.backend=loki",
         "--set",
         "bundled.loki.enabled=false",
         "--set",
@@ -413,6 +450,8 @@ def test_helm_alloy_auth_ca_and_mcp_tls_forwarding() -> None:
         "rel",
         "--set",
         "tags.standalone=false",
+        "--set",
+        "storage.backend=loki",
         "--set",
         "externalLoki.url=https://loki.example.com",
         "--set",
@@ -454,6 +493,8 @@ def test_helm_alloy_auth_ca_and_mcp_tls_forwarding() -> None:
         "rel",
         "--set",
         "tags.standalone=false",
+        "--set",
+        "storage.backend=loki",
         "--set",
         "externalLoki.url=https://loki.example.com",
         "--set",
@@ -497,7 +538,15 @@ def test_tier5_helm_subchart_names_ingress_ca_dashboard_ports_and_tags() -> None
         ("prometheus", "http://prometheus-loki:3100", "http://prometheus-server:80", "svc/prometheus-grafana"),
         ("grafana", "http://grafana-loki:3100", "http://grafana-prometheus-server:80", "svc/grafana"),
     ):
-        docs = _render_chart(rel, "--set", "tags.standalone=true")
+        docs = _render_chart(
+            rel,
+            "--set",
+            "tags.standalone=true",
+            "--set",
+            "storage.backend=loki",
+            "--set",
+            "bundled.loki.enabled=true",
+        )
         ds_sec = next(d for d in docs if d.get("kind") == "Secret" and d["metadata"]["name"].endswith("-grafana-datasources"))
         ds_cfg = yaml.safe_load(ds_sec["stringData"]["nxtflow-datasources.yaml"])
         by_name = {d["name"]: d for d in ds_cfg["datasources"]}
@@ -534,6 +583,7 @@ def test_tier5_helm_subchart_names_ingress_ca_dashboard_ports_and_tags() -> None
     ca_docs = _render_chart(
         "rel",
         "--set", "tags.standalone=false",
+        "--set", "storage.backend=loki",
         "--set", "externalLoki.url=https://loki.example.com",
         "--set", "externalLoki.tls.existingCaConfigMap=corp-ca",
         "--set", "enricher.shipper.mode=alloy",
@@ -553,6 +603,8 @@ def test_tier5_helm_subchart_names_ingress_ca_dashboard_ports_and_tags() -> None
         m1_docs = _render_chart(
             "rel",
             "--set", "tags.standalone=true",
+            "--set", "storage.backend=loki",
+            "--set", "bundled.loki.enabled=true",
             "--set", "bundled.prometheus.enabled=false",
             "--set", f"grafana.sankey.engine={engine}",
             "--set", r'collector.job=bad"job	est',
@@ -738,6 +790,17 @@ def test_helm_victorialogs_standalone_and_external() -> None:
     # Persistence toggle
     vl_nopvc = _render_chart("vl", "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml"), "--set", "victorialogs.persistence.enabled=false")
     assert not any(d.get("kind") == "PersistentVolumeClaim" and d["metadata"]["name"] == "vl-nxtflow-victorialogs" for d in vl_nopvc)
+
+    # 1b. Partial standalone (tags.standalone=false + bundled.victorialogs.enabled=true, e.g. reusing external Prometheus/Grafana)
+    partial_vl_docs = _render_chart(
+        "nxtflow",
+        "--set", "tags.standalone=false",
+        "--set", "bundled.victorialogs.enabled=true",
+    )
+    partial_vl_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in partial_vl_docs}
+    assert ("StatefulSet", "nxtflow-victorialogs") in partial_vl_names
+    assert ("Deployment", "nxtflow-grafana") not in partial_vl_names
+    assert ("Deployment", "nxtflow-prometheus-server") not in partial_vl_names
 
     # 2. External VictoriaLogs with auth, multitenancy, CA, and NetSage Sankey
     ext_docs = _render_chart(
@@ -1037,7 +1100,7 @@ def test_helm_ui_deployment_service_ingress_and_notes() -> None:
     assert ("Service", "rel-nxtflow-ui") not in default_names
     assert ("Ingress", "rel-nxtflow-ui") not in default_names
 
-    # UI enabled in standalone Loki mode with custom port
+    # UI enabled in default standalone VictoriaLogs mode with custom port
     ui_docs = _render_chart(
         "rel",
         "--set", "ui.enabled=true",
@@ -1061,15 +1124,25 @@ def test_helm_ui_deployment_service_ingress_and_notes() -> None:
     assert ui_c["securityContext"]["capabilities"]["drop"] == ["ALL"]
     assert ui_c["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
     ui_env = {e["name"]: e.get("value") for e in ui_c["env"]}
-    assert ui_env["NXTFLOW_BACKEND"] == "loki"
-    assert ui_env["NXTFLOW_LOKI_URL"] == "http://rel-loki:3100"
+    assert ui_env["NXTFLOW_BACKEND"] == "victorialogs"
+    assert ui_env["NXTFLOW_VICTORIALOGS_URL"] == "http://rel-nxtflow-victorialogs:9428"
 
     ui_svc = next(d for d in ui_docs if d.get("kind") == "Service" and d["metadata"]["name"] == "rel-nxtflow-ui")
     assert ui_svc["spec"]["type"] == "ClusterIP"
     assert ui_svc["spec"]["ports"][0]["port"] == 8088
     assert ui_svc["spec"]["ports"][0]["targetPort"] == "http"
 
-    # UI enabled with VictoriaLogs & ClickHouse + external CA ConfigMap
+    # UI enabled with Loki & ClickHouse + external CA ConfigMap
+    loki_ui_docs = _render_chart(
+        "rel",
+        "-f", str(EXAMPLES_DIR / "values-loki.yaml"),
+        "--set", "ui.enabled=true",
+    )
+    loki_ui_dep = next(d for d in loki_ui_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "rel-nxtflow-ui")
+    loki_ui_env = {e["name"]: e.get("value") for e in loki_ui_dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert loki_ui_env["NXTFLOW_BACKEND"] == "loki"
+    assert loki_ui_env["NXTFLOW_LOKI_URL"] == "http://rel-loki:3100"
+
     vl_ui_docs = _render_chart(
         "vlui",
         "-f", str(EXAMPLES_DIR / "values-victorialogs.yaml"),

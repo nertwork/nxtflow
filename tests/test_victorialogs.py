@@ -174,6 +174,14 @@ class _MockVictoriaLogsServer:
 
 
 def test_victorialogs_config_and_escaping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NXTFLOW_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("NXTFLOW_BACKEND", raising=False)
+    monkeypatch.delenv("NXTFLOW_LOKI_URL", raising=False)
+    assert NxtflowConfig().backend == "victorialogs"
+    assert load_config().backend == "victorialogs"
+    assert load_enricher_config().shipper_backend == "victorialogs"
+    assert isinstance(create_backend_client(NxtflowConfig()), VictoriaLogsClient)
+
     cfg_file = tmp_path / "vl.yaml"
     cfg_file.write_text(
         """

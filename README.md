@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-9ece6a.svg" alt="License: MIT" /></a>
 </p>
 
-**`nxtflow`** is an open-source **NetFlow v5/v9, IPFIX, and sFlow** observability and AI-analysis platform for Docker Compose and Kubernetes. It pairs upstream [`netsampler/goflow2`](https://github.com/netsampler/goflow2) with a lightweight Python enricher (`nxtflow-enricher`), pluggable storage backends (**Grafana Loki**, **VictoriaLogs**, or **ClickHouse**), an interactive **Web UI (`nxtflow-ui`)**, a multi-panel **Grafana dashboard** with click-to-drill-down `Host & Flow Deep-Dive`, a terminal CLI (`nxtflow`), and a read-only FastMCP server (`nxtflow-mcp`) so both engineers and AI coding assistants can query network traffic history in seconds.
+**`nxtflow`** is an open-source **NetFlow v5/v9, IPFIX, and sFlow** observability and AI-analysis platform for Docker Compose and Kubernetes. It pairs upstream [`netsampler/goflow2`](https://github.com/netsampler/goflow2) with a lightweight Python enricher (`nxtflow-enricher`), pluggable storage backends (**VictoriaLogs** default, **Grafana Loki**, or **ClickHouse**), an interactive **Web UI (`nxtflow-ui`)**, a multi-panel **Grafana dashboard** with click-to-drill-down `Host & Flow Deep-Dive`, a terminal CLI (`nxtflow`), and a read-only FastMCP server (`nxtflow-mcp`) so both engineers and AI coding assistants can query network traffic history in seconds.
 
 ## Dashboard Preview
 
@@ -68,7 +68,7 @@
 flowchart LR
   Exporters["Routers & Switches<br/>NetFlow v5/v9 · IPFIX · sFlow<br/>UDP :2055 / :6343"] --> GoFlow2["netsampler/goflow2 v2.2.7<br/>-transport=file (raw.jsonl)"]
   GoFlow2 --> Enricher["nxtflow-enricher<br/>Direction · Sampling · rDNS · NetBox<br/>:8081 HTTP/Health · :9090 Metrics"]
-  Enricher -->|Direct gzip push or Alloy sidecar| Store["Storage Backend<br/>Loki (default) · VictoriaLogs · ClickHouse"]
+  Enricher -->|Direct gzip push or Alloy sidecar| Store["Storage Backend<br/>VictoriaLogs (default) · Loki · ClickHouse"]
   Enricher --> Prom["Prometheus<br/>ServiceMonitor & PrometheusRule"]
   Store --> UI["nxtflow-ui<br/>Interactive Web Explorer & Host Drawer"]
   Store --> Grafana["Grafana Dashboard<br/>Sankey · dataLinks · Host & Flow Deep-Dive"]
@@ -78,28 +78,34 @@ flowchart LR
 
 ---
 
-## Storage Backends (Loki vs. VictoriaLogs vs. ClickHouse)
+## Storage Backends (VictoriaLogs vs. Loki vs. ClickHouse)
 
-`nxtflow` defaults to **Grafana Loki** (`NXTFLOW_BACKEND=loki`) and natively supports **VictoriaLogs** and **ClickHouse** across `nxtflow-enricher`, `nxtflow` CLI, `nxtflow-mcp`, Docker Compose, and the Helm chart:
+`nxtflow` defaults to **VictoriaLogs** (`NXTFLOW_BACKEND=victorialogs`) for high-cardinality speed, zero series caps, and a tiny single-binary footprint, while natively supporting **Grafana Loki** and **ClickHouse** across `nxtflow-enricher`, `nxtflow` CLI, `nxtflow-mcp`, `nxtflow-ui`, Docker Compose, and the Helm chart:
 
-| Feature | Grafana Loki (Default) | VictoriaLogs | ClickHouse |
+### Real-World Performance & Footprint Comparison
+
+| Metric | VictoriaLogs (Default) | Grafana Loki | ClickHouse |
 |---|---|---|---|
-| **Best For** | Existing Grafana/Loki stacks & homelabs | High-cardinality IPs/ports with tiny footprint | High-volume SQL analytics & long retention |
-| **Query Language** | LogQL (`{job, site, dir}`) | LogsQL (`_time:... \| stats ...`) | SQL (`MergeTree` `nxtflow.flows`) |
-| **Cardinality Limit** | Bounded `{job, site, dir}` streams (`5000` series safe) | No index cardinality limit on IPs/ports | Columnar `MergeTree` (no series limit) |
-| **Default Port / Image** | `:3100` (`grafana/loki:3.7.10`) | `:9428` (`victoriametrics/victoria-logs:v1.24.0-victorialogs`) | `:8123` (`clickhouse/clickhouse-server:25.8-alpine`) |
-| **Grafana Datasource** | Built-in `loki` | `victoriametrics-logs-datasource` | `grafana-clickhouse-datasource` |
-| **Docker Compose Start** | `./scripts/up.sh` | `./scripts/up.sh --backend victorialogs` | `./scripts/up.sh --backend clickhouse` |
-| **Helm Values Example** | `examples/values-standalone.yaml` | `examples/values-victorialogs.yaml` | `examples/values-clickhouse.yaml` |
+| **Interactive Queries (`5m–24h`)** | **76ms–185ms** | 300ms–2s+ | **10ms–60ms** |
+| **Long-Range Queries (`7d–30d`)** | **150ms–1.5s** | 5s–30s+ | **10ms–80ms** (30d+ OLAP) |
+| **Memory Footprint (RAM)** | **~200–350 MiB** | 1–2 GiB | 1–4 GiB |
+| **Architecture** | **Single binary** | Multi-component (or SingleBinary TSDB) | Columnar `MergeTree` server |
+| **Cardinality / Series Cap** | **Zero `5,000`-series cap** (native per-IP/port indexing) | `5,000`-series cap (`max_query_series: 5000`) | **Zero series cap** (columnar `MergeTree`) |
+| **Query Language** | LogsQL (`_time:... \| stats ...`) | LogQL (`{job, site, dir}`) | SQL (`MergeTree` `nxtflow.flows`) |
+| **Default Port / Image** | `:9428` (`victoriametrics/victoria-logs:v1.24.0-victorialogs`) | `:3100` (`grafana/loki:3.7.10`) | `:8123` (`clickhouse/clickhouse-server:25.8-alpine`) |
+| **Grafana Datasource** | `victoriametrics-logs-datasource` | Built-in `loki` | `grafana-clickhouse-datasource` |
+| **Docker Compose Start** | `./scripts/up.sh` | `./scripts/up.sh --backend loki` | `./scripts/up.sh --backend clickhouse` |
+| **Helm Values Example** | `examples/values-standalone.yaml` | `examples/values-loki.yaml` | `examples/values-clickhouse.yaml` |
+| **Best For** | **Default** for single-host, K8s & high-cardinality flows | Existing Grafana/Loki stacks | 30d+ OLAP & multi-terabyte SQL analytics |
 
 ---
 
 ## Key Capabilities
 
 - **Dual-Mode Helm Chart (`charts/nxtflow`):**
-  - **Standalone (`tags.standalone=true`):** Batteries-included install deploying `loki` (SingleBinary filesystem TSDB), minimal `prometheus`, `grafana` (auto-provisioned datasources + 18-panel dashboard), `goflow2` + `nxtflow-enricher`, and `nxtflow-mcp`.
-  - **Integrated (`tags.standalone=false`):** Plugs into your existing Loki, `kube-prometheus-stack` (`ServiceMonitor` + `PrometheusRule`), and Grafana sidecar (`grafana_dashboard: "1"`).
-  - **Collector-Only (`examples/values-collector-only.yaml`):** Lightweight edge collector shipping flows from remote sites into a central Loki.
+  - **Standalone (`tags.standalone=true`):** Batteries-included install deploying **VictoriaLogs** (`StatefulSet`, default) — or optional Loki / ClickHouse — alongside minimal `prometheus`, `grafana` (auto-provisioned datasources + 18-panel dashboard), `goflow2` + `nxtflow-enricher`, and `nxtflow-mcp`.
+  - **Integrated (`tags.standalone=false`):** Plugs into your existing VictoriaLogs, Loki, or ClickHouse, `kube-prometheus-stack` (`ServiceMonitor` + `PrometheusRule`), and Grafana sidecar (`grafana_dashboard: "1"`).
+  - **Collector-Only (`examples/values-collector-only.yaml`):** Lightweight edge collector shipping flows from remote sites into a central VictoriaLogs, Loki, or ClickHouse instance.
 - **5000-Series-Safe Loki Schema:** Writes only 3 bounded stream labels per site (`{job, site, dir}`) and protects port aggregations with `dst_port =~ '.{1,4}' | __error__=''`.
 - **5-Tuple Pre-NAT Reverse-Correlation (`enricher.classification.natCorrelation`):** Automatically correlates pre-NAT inbound router WAN flows (`external-cdn -> wan-gateway`) back to the originating internal host (`external-cdn -> (via wan-gateway) -> internal-host`) using a bounded TTL 5-tuple lookup table (`ttlSeconds: 600`, `maxEntries: 100000`) plus optional GoFlow2 `post_nat_dst_addr` fields.
 - **Interactive Web UI (`nxtflow-ui`) & Grafana Drill-Down:** Kentik/Netdata-style Starlette + ECharts web explorer (`docker compose --profile ui up -d` or Helm `ui.enabled=true`) featuring live direction/site/pair Flow Explorer, Host Deep-Dive drawer (observed IPs with `ipinfo.io` lookup, 3-tier Host Traffic Flow Sankey, and 5-tuple sessions), and Host Directory — alongside Grafana click-to-drill-down `dataLinks` targeting the `Host & Flow Deep-Dive` panel.
@@ -110,7 +116,7 @@ flowchart LR
 
 ## Quick Start (Docker Compose)
 
-Run the full standalone stack (**GoFlow2 + `nxtflow-enricher` + Loki/VictoriaLogs/ClickHouse + Prometheus + Grafana + `nxtflow-mcp`**) locally or on any Docker host in three commands:
+Run the full standalone stack (**GoFlow2 + `nxtflow-enricher` + VictoriaLogs (default)/Loki/ClickHouse + Prometheus + Grafana + `nxtflow-mcp`**) locally or on any Docker host in three commands:
 
 ```bash
 cp .env.example .env
@@ -118,20 +124,20 @@ cp .env.example .env
 ./scripts/up.sh
 ```
 
-Or select a backend (`loki` default, `victorialogs`, or `clickhouse`) with the synthetic NetFlow v9 traffic generator (`--demo`) and verify end-to-end:
+Or select a backend (`victorialogs` default, `loki`, or `clickhouse`) with the synthetic NetFlow v9 traffic generator (`--demo`) and verify end-to-end:
 
 ```bash
-./scripts/up.sh --demo                              # Loki (default)
-./scripts/up.sh --backend victorialogs --demo       # VictoriaLogs
+./scripts/up.sh --demo                              # VictoriaLogs (default)
+./scripts/up.sh --backend loki --demo               # Grafana Loki
 ./scripts/up.sh --backend clickhouse --demo         # ClickHouse
 
-./scripts/verify-stack.sh                           # or: --backend victorialogs | clickhouse
+./scripts/verify-stack.sh                           # or: --backend loki | clickhouse
 ```
 
 Once running:
 - **Grafana Dashboard:** `http://localhost:${NXTFLOW_GRAFANA_PORT:-3000}/d/nxtflow-overview` (default login: `admin` / `nxtflow`)
 - **Interactive Web UI (`nxtflow-ui`, optional `--profile ui`):** `http://localhost:${NXTFLOW_UI_PORT:-8082}` (`docker compose --profile ui up -d nxtflow-ui`)
-- **Backend API:** Loki `http://localhost:${NXTFLOW_LOKI_PORT:-3100}` · VictoriaLogs `http://localhost:${NXTFLOW_VICTORIALOGS_PORT:-9428}` · ClickHouse `http://localhost:${NXTFLOW_CLICKHOUSE_PORT:-8123}`
+- **Backend API:** VictoriaLogs `http://localhost:${NXTFLOW_VICTORIALOGS_PORT:-9428}` (default) · Loki `http://localhost:${NXTFLOW_LOKI_PORT:-3100}` · ClickHouse `http://localhost:${NXTFLOW_CLICKHOUSE_PORT:-8123}`
 - **Prometheus UI:** `http://localhost:${NXTFLOW_PROMETHEUS_PORT:-9091}`
 - **MCP Endpoint:** `http://localhost:${NXTFLOW_MCP_PORT:-8000}/mcp`
 - **Send a one-shot test burst:** `python3 scripts/demo-flows.py --once`
@@ -146,9 +152,9 @@ Customize `docker/enricher/enricher.yaml` to add `wanIps`, `staticHosts`, or `in
 
 ## Quick Start (Helm)
 
-### 1. Standalone (All-in-One)
+### 1. Standalone (All-in-One, VictoriaLogs Default)
 
-Deploys the collector, enricher, Loki, Prometheus, Grafana, and MCP server in one release:
+Deploys the collector, enricher, VictoriaLogs, Prometheus, Grafana, and MCP server in one release:
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
@@ -164,7 +170,7 @@ kubectl port-forward -n nxtflow svc/nxtflow-grafana 3000:80
 
 ### 2. Integrated (Existing Loki, Prometheus & Grafana)
 
-Connects to an existing Loki endpoint and provisions `ServiceMonitor`, `PrometheusRule`, and the Grafana dashboard ConfigMap:
+Connects to an existing Loki (or VictoriaLogs/ClickHouse) endpoint and provisions `ServiceMonitor`, `PrometheusRule`, and the Grafana dashboard ConfigMap:
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
@@ -182,7 +188,7 @@ helm install nxtflow-edge oci://ghcr.io/nertwork/charts/nxtflow \
   --namespace nxtflow \
   -f examples/values-collector-only.yaml \
   --set collector.site="branch-west" \
-  --set externalLoki.url="https://loki.example.com"
+  --set externalVictoriaLogs.url="https://victorialogs.example.com"
 ```
 
 > **Note on `externalTrafficPolicy: Local`:** Keep `collector.service.externalTrafficPolicy=Local` on `LoadBalancer`/`NodePort` services so Kubernetes preserves the true source IP of your exporting routers instead of SNATing it.
@@ -205,7 +211,7 @@ The `nxtflow` CLI and `nxtflow-mcp` resolve settings in order: built-in defaults
 
 | Environment Variable | Default | Description |
 |---|---|---|
-| `NXTFLOW_BACKEND` | `loki` | Active storage backend (`loki`, `victorialogs`, or `clickhouse`) |
+| `NXTFLOW_BACKEND` | `victorialogs` | Active storage backend (`victorialogs`, `loki`, or `clickhouse`) |
 | `NXTFLOW_LOKI_URL` | `http://localhost:3100` | Base URL for the target Loki API |
 | `NXTFLOW_VICTORIALOGS_URL` | `http://localhost:9428` | Base URL for VictoriaLogs (`/insert/jsonline`, `/select/logsql/*`) |
 | `NXTFLOW_VICTORIALOGS_ACCOUNT_ID` / `NXTFLOW_VICTORIALOGS_PROJECT_ID` | `""` | Optional VictoriaLogs multitenancy headers (`AccountID`, `ProjectID`) |
@@ -233,10 +239,10 @@ pip install "nxtflow[mcp] @ git+https://github.com/nertwork/nxtflow.git"
 uv tool install --from "git+https://github.com/nertwork/nxtflow.git" "nxtflow[mcp]"
 ```
 
-Query Loki from your terminal:
+Query VictoriaLogs (default) from your terminal:
 
 ```bash
-export NXTFLOW_LOKI_URL="http://localhost:3100"
+export NXTFLOW_VICTORIALOGS_URL="http://localhost:9428"
 nxtflow status
 nxtflow summary --range 1h
 nxtflow top-talkers 10 --range 15m

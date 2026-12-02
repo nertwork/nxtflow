@@ -66,6 +66,11 @@ def _make_mock_client() -> MagicMock:
 
 
 def test_ui_serves_html_and_healthz_across_backends() -> None:
+    default_client = TestClient(create_app(NxtflowConfig()))
+    default_health = default_client.get("/healthz")
+    assert default_health.status_code == 200
+    assert default_health.json() == {"status": "ok", "service": "nxtflow-ui", "backend": "victorialogs"}
+
     for backend in ("loki", "victorialogs", "clickhouse"):
         app = create_app(NxtflowConfig(backend=backend))
         client = TestClient(app)

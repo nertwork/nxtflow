@@ -23,8 +23,9 @@ jobs:
       - name: Validate Docker Compose Profiles
         run: |
           docker compose --env-file .env.example config -q
-          docker compose --env-file .env.example --profile victorialogs config -q
+          docker compose --env-file .env.example --profile loki config -q
           docker compose --env-file .env.example --profile clickhouse config -q
+          docker compose --env-file .env.example --profile ui config -q
 
   python-lint-and-tests:
     name: Python Lint & Unit Tests
@@ -84,6 +85,7 @@ jobs:
         run: |
           helm lint charts/nxtflow
           helm lint charts/nxtflow -f examples/values-standalone.yaml
+          helm lint charts/nxtflow -f examples/values-loki.yaml
           helm lint charts/nxtflow -f examples/values-integrated.yaml
           helm lint charts/nxtflow -f examples/values-collector-only.yaml
           helm lint charts/nxtflow -f examples/values-victorialogs.yaml
@@ -151,7 +153,7 @@ jobs:
           kind load docker-image ghcr.io/nertwork/nxtflow-enricher:ci-test --name "$KIND_CLUSTER"
           kind load docker-image ghcr.io/nertwork/nxtflow-mcp:ci-test --name "$KIND_CLUSTER"
           kubectl create namespace nxtflow
-          if ! helm install nxtflow charts/nxtflow -n nxtflow             --set tags.standalone=false             --set externalLoki.url=http://localhost:3100             --set enricher.image.tag=ci-test             --set enricher.image.pullPolicy=IfNotPresent             --set mcp.image.tag=ci-test             --set mcp.image.pullPolicy=IfNotPresent             --set collector.service.type=ClusterIP             --wait --timeout 180s; then
+          if ! helm install nxtflow charts/nxtflow -n nxtflow             --set tags.standalone=false             --set storage.backend=victorialogs             --set externalVictoriaLogs.url=http://localhost:9428             --set enricher.image.tag=ci-test             --set enricher.image.pullPolicy=IfNotPresent             --set mcp.image.tag=ci-test             --set mcp.image.pullPolicy=IfNotPresent             --set collector.service.type=ClusterIP             --wait --timeout 180s; then
             kubectl get pods -n nxtflow -o wide || true
             kubectl describe pods -n nxtflow || true
             kubectl logs -n nxtflow --all-containers --tail=100 || true

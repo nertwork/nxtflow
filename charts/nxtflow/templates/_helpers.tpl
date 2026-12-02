@@ -52,10 +52,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
-Active storage backend ("loki" | "victorialogs" | "clickhouse").
+Active storage backend ("victorialogs" | "loki" | "clickhouse").
 */}}
 {{- define "nxtflow.storageBackend" -}}
-{{- (.Values.storage).backend | default "loki" -}}
+{{- (.Values.storage).backend | default "victorialogs" -}}
 {{- end }}
 
 {{/*
@@ -74,20 +74,24 @@ Subchart and bundled storage enablement helpers matching Helm v4 tags.standalone
 {{- define "nxtflow.victorialogsBundled" -}}
 {{- $b := .Values.bundled | default dict -}}
 {{- $c := $b.victorialogs | default dict -}}
+{{- if eq (include "nxtflow.storageBackend" .) "victorialogs" -}}
 {{- if and (hasKey $c "enabled") (not (kindIs "invalid" $c.enabled)) -}}
 {{- ternary "true" "" $c.enabled -}}
-{{- else if eq (include "nxtflow.storageBackend" .) "victorialogs" -}}
+{{- else -}}
 {{- ternary "true" "" .Values.tags.standalone -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 
 {{- define "nxtflow.clickhouseBundled" -}}
 {{- $b := .Values.bundled | default dict -}}
 {{- $c := $b.clickhouse | default dict -}}
+{{- if eq (include "nxtflow.storageBackend" .) "clickhouse" -}}
 {{- if and (hasKey $c "enabled") (not (kindIs "invalid" $c.enabled)) -}}
 {{- ternary "true" "" $c.enabled -}}
-{{- else if eq (include "nxtflow.storageBackend" .) "clickhouse" -}}
+{{- else -}}
 {{- ternary "true" "" .Values.tags.standalone -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 
@@ -423,10 +427,10 @@ Fail-fast configuration validation guards.
 {{- fail "Invalid configuration: both bundled Loki (standalone) and externalLoki.url are set. Set tags.standalone=false (or bundled.loki.enabled=false) when using externalLoki.url." -}}
 {{- end -}}
 {{- if and (not $lokiBundled) (empty .Values.externalLoki.url) (ne .Values.enricher.shipper.mode "file") -}}
-{{- fail "Invalid configuration: externalLoki.url is required when bundled Loki is disabled (tags.standalone=false) and enricher.shipper.mode != file." -}}
+{{- fail "Invalid configuration: externalLoki.url is required when bundled Loki is disabled (tags.standalone=false or bundled.loki.enabled=false) and enricher.shipper.mode != file." -}}
 {{- end -}}
 {{- if and .Values.mcp.enabled (not $lokiBundled) (empty .Values.externalLoki.url) -}}
-{{- fail "Invalid configuration: mcp.enabled=true requires either bundled Loki (tags.standalone=true) or externalLoki.url." -}}
+{{- fail "Invalid configuration: mcp.enabled=true requires either bundled Loki (tags.standalone=true and bundled.loki.enabled=true) or externalLoki.url." -}}
 {{- end -}}
 {{- else if eq $backend "victorialogs" -}}
 {{- $vlBundled := include "nxtflow.victorialogsBundled" . -}}

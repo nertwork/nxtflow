@@ -8,8 +8,8 @@
 flowchart TD
   A["NetFlow v5/v9 · IPFIX · sFlow Exporters"] -->|UDP 2055 / 6343| B["GoFlow2 v2.2.7 (-transport=file)"]
   B -->|/var/log/goflow2/raw.jsonl| C["nxtflow-enricher"]
+  C -->|backend: victorialogs (default)| D2["VictoriaLogs (/insert/jsonline gzip)"]
   C -->|backend: loki| D1["Grafana Loki (/loki/api/v1/push gzip)"]
-  C -->|backend: victorialogs| D2["VictoriaLogs (/insert/jsonline gzip)"]
   C -->|backend: clickhouse| D3["ClickHouse (MergeTree JSONEachRow gzip)"]
   C -->|Shipper mode: alloy| E["Grafana Alloy Sidecar -> Loki"]
   C -->|:9090/metrics| F["Prometheus / ServiceMonitor"]
@@ -59,16 +59,19 @@ For every `src_addr` and `dst_addr`, `nxtflow-enricher` resolves human-readable 
 6. **Reverse DNS Cache** (bounded LRU+TTL `RDNSCache` with configurable `private` PTR lookup)
 7. **Public CIDR Directory** (`103` built-in IPv4/IPv6 cloud, CDN, and DNS ranges)
 
-## Storage Backends (Loki vs. VictoriaLogs vs. ClickHouse)
+## Storage Backends (VictoriaLogs vs. Loki vs. ClickHouse)
 
-`nxtflow-enricher`, `nxtflow` CLI, and `nxtflow-mcp` share a unified backend factory (`NXTFLOW_BACKEND` = `loki` | `victorialogs` | `clickhouse`):
+`nxtflow-enricher`, `nxtflow` CLI, `nxtflow-ui`, and `nxtflow-mcp` share a unified backend factory (`NXTFLOW_BACKEND` = `victorialogs` (default) | `loki` | `clickhouse`):
 
-| Dimension | Grafana Loki (Default) | VictoriaLogs | ClickHouse |
+| Dimension | VictoriaLogs (Default) | Grafana Loki | ClickHouse |
 |---|---|---|---|
-| **Ingest Endpoint** | `POST /loki/api/v1/push` (gzip JSON) | `POST /insert/jsonline` (gzip NDJSON) | `POST /?query=INSERT+INTO+{db}.{table}+FORMAT+JSONEachRow` (gzip) |
-| **Query API** | LogQL (`/loki/api/v1/query*`) | LogsQL (`/select/logsql/*`) | HTTP SQL (`FORMAT JSON`) |
-| **Schema / Labels** | `{job, site, dir}` bounded streams (`5000`-series safe) | `_stream_fields=job,site,dir`, native high-cardinality fields | `MergeTree` partitioned `toYYYYMMDD(ts)`, TTL `ttlDays` |
-| **Auth / Multitenancy** | Basic / Bearer / `X-Scope-OrgID` | Basic / Bearer / `AccountID` + `ProjectID` | `X-ClickHouse-User` / `X-ClickHouse-Key` |
+| **Ingest Endpoint** | `POST /insert/jsonline` (gzip NDJSON) | `POST /loki/api/v1/push` (gzip JSON) | `POST /?query=INSERT+INTO+{db}.{table}+FORMAT+JSONEachRow` (gzip) |
+| **Query API** | LogsQL (`/select/logsql/*`) | LogQL (`/loki/api/v1/query*`) | HTTP SQL (`FORMAT JSON`) |
+| **Interactive Latency (`5m–24h`)** | **76ms–185ms** | 300ms–2s+ | **10ms–60ms** |
+| **Long-Range Latency (`7d–30d`)** | **150ms–1.5s** | 5s–30s+ | **10ms–80ms** (30d+ OLAP) |
+| **Memory Footprint (RAM)** | **~200–350 MiB** (single binary) | 1–2 GiB (multi-component / TSDB) | 1–4 GiB (`MergeTree`) |
+| **Schema / Series Cap** | `_stream_fields=job,site,dir`, **zero `5,000`-series cap** | `{job, site, dir}` bounded streams (`5,000`-series cap) | `MergeTree` partitioned `toYYYYMMDD(ts)`, TTL `ttlDays` |
+| **Auth / Multitenancy** | Basic / Bearer / `AccountID` + `ProjectID` | Basic / Bearer / `X-Scope-OrgID` | `X-ClickHouse-User` / `X-ClickHouse-Key` |
 
 ### Loki Stream & JSON Schema
 

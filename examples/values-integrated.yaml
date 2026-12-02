@@ -2,6 +2,9 @@
 tags:
   standalone: false
 
+storage:
+  backend: "loki"
+
 collector:
   site: "edge-1"
   job: "nxtflow"

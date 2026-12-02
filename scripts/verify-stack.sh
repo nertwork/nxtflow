@@ -22,8 +22,8 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: $0 [--backend loki|victorialogs|clickhouse]"
-      echo "  --backend  Storage backend to verify (default: \$NXTFLOW_BACKEND or loki)"
+      echo "Usage: $0 [--backend victorialogs|loki|clickhouse]"
+      echo "  --backend  Storage backend to verify (default: \$NXTFLOW_BACKEND or victorialogs)"
       exit 0
       ;;
     *)
@@ -45,7 +45,7 @@ elif [ -f .env.example ]; then
   set +a
 fi
 
-BACKEND="${CLI_BACKEND:-${ENV_BACKEND:-${NXTFLOW_BACKEND:-loki}}}"
+BACKEND="${CLI_BACKEND:-${ENV_BACKEND:-${NXTFLOW_BACKEND:-victorialogs}}}"
 BACKEND="$(printf '%s' "$BACKEND" | tr '[:upper:]' '[:lower:]')"
 case "$BACKEND" in
   loki|victorialogs|clickhouse)

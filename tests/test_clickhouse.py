@@ -214,6 +214,11 @@ clickhouse:
         encoding="utf-8",
     )
     monkeypatch.delenv("NXTFLOW_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("NXTFLOW_BACKEND", raising=False)
+    monkeypatch.delenv("NXTFLOW_LOKI_URL", raising=False)
+    assert NxtflowConfig().backend == "victorialogs"
+    assert load_config(clickhouse_url="http://ch.example.com:8123").backend == "victorialogs"
+
     cfg = load_config(config_file=cfg_file)
     assert cfg.backend == "clickhouse"
     assert cfg.clickhouse_url == "https://ch.example.com:8443"

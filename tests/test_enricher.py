@@ -70,6 +70,14 @@ def test_simplify_rdns_longest_suffix_and_fallback() -> None:
     assert simplify_rdns("host.internal.example.com", {"internal.example.com": "corp-internal"}) == "corp-internal"
     assert simplify_rdns("edge-01.cdn.example.net") == "example.net"
     assert simplify_rdns("192.0.2.10") == "192.0.2.10"
+    assert simplify_rdns("syn-047-006-098-242.res.spectrum.com") is None
+    assert simplify_rdns("c-73-15-22-1.hsd1.ca.comcast.net") is None
+    assert simplify_rdns("pool-71-180-1-2.bstnma.fios.verizon.net") is None
+    assert simplify_rdns("cpe-24-25-26-27.nycap.res.rr.com") is None
+    assert simplify_rdns("dhcp-198-51-100-5.example.net") is None
+    assert simplify_rdns("dyn-198-51-100-5.example.net") is None
+    assert simplify_rdns("customer-1.res.someisp.net") is None
+    assert simplify_rdns("syn-047-006-098-242.res.spectrum.com", {"res.spectrum.com": "custom"}) == "custom"
 
 
 def test_lookup_public_cidr_longest_prefix_v4_and_v6() -> None:
@@ -77,6 +85,10 @@ def test_lookup_public_cidr_longest_prefix_v4_and_v6() -> None:
     assert lookup_public_cidr("3.10.20.30") == "aws"
     assert lookup_public_cidr("52.96.1.1") == "microsoft-365"
     assert lookup_public_cidr("52.112.1.1") == "ms-teams"
+    assert lookup_public_cidr("104.153.238.215") == "backblaze"
+    assert lookup_public_cidr("206.190.210.5") == "backblaze"
+    assert lookup_public_cidr("45.11.37.10") == "backblaze"
+    assert lookup_public_cidr("149.137.1.1") == "backblaze"
     assert lookup_public_cidr("2606:4700:4700::1111") == "cloudflare"
     assert lookup_public_cidr("2607:f8b0:4005:800::200e") == "google"
     assert lookup_public_cidr("192.168.1.10") is None
@@ -348,6 +360,7 @@ def test_http_ingest_loki_push_retry_and_metrics() -> None:
             http_listen_addr="127.0.0.1:0",
             metrics_listen_addr="127.0.0.1:0",
             rdns_enabled=False,
+            shipper_backend="loki",
             loki_url=f"http://127.0.0.1:{loki_port}",
             loki_tenant_id="tenant-1",
             batch_max_entries=10,
@@ -898,6 +911,7 @@ def test_loki_shipper_retries_on_bad_status_line() -> None:
             http_enabled=False,
             metrics_listen_addr="127.0.0.1:0",
             rdns_enabled=False,
+            shipper_backend="loki",
             loki_url=f"http://127.0.0.1:{port}",
             max_retries=2,
             initial_backoff_seconds=0.01,
@@ -1121,6 +1135,7 @@ def test_loki_shipper_retries_on_truncated_200_body() -> None:
             http_enabled=False,
             metrics_listen_addr="127.0.0.1:0",
             rdns_enabled=False,
+            shipper_backend="loki",
             loki_url=f"http://127.0.0.1:{port}",
             max_retries=2,
             initial_backoff_seconds=0.01,
@@ -1181,7 +1196,12 @@ def test_loki_shipper_skips_eager_ca_validation_for_file_and_alloy_modes(tmp_pat
 
     with pytest.raises(FileNotFoundError):
         LokiShipper(
-            EnricherConfig(shipper_mode="direct", loki_url="https://loki.example.com", loki_ca_file=missing_ca),
+            EnricherConfig(
+                shipper_mode="direct",
+                shipper_backend="loki",
+                loki_url="https://loki.example.com",
+                loki_ca_file=missing_ca,
+            ),
             metrics,
         )
 
@@ -2223,3 +2243,63 @@ def test_shipper_flush_recorrelates_buffered_inbound_wan_flow_after_delayed_outb
         assert pipeline.recorrelate_record(outbound) is False
     finally:
         pipeline.stop()
+
+
+def test_residential_isp_ptr_preserves_public_ip_and_backblaze_cidr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_gethostbyaddr(ip: str) -> tuple[str, list[str], list[str]]:
+        if ip == "47.6.98.242":
+            return ("syn-047-006-098-242.res.spectrum.com", [], [ip])
+        raise socket.herror("not found")
+
+    monkeypatch.setattr(socket, "gethostbyaddr", fake_gethostbyaddr)
+
+    pipeline = EnricherPipeline(EnricherConfig(http_enabled=False, rdns_enabled=True, use_default_cidrs=True))
+    try:
+        assert pipeline.rdns_cache.resolve("47.6.98.242") is None
+        assert pipeline.resolve_host("47.6.98.242") == "47.6.98.242"
+        assert pipeline.resolve_host("104.153.238.215") == "backblaze"
+    finally:
+        pipeline.rdns_cache.close()
+
+
+def test_enricher_default_backend_victorialogs_and_loki_compat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NXTFLOW_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("NXTFLOW_BACKEND", raising=False)
+    monkeypatch.delenv("NXTFLOW_LOKI_URL", raising=False)
+    monkeypatch.delenv("NXTFLOW_VICTORIALOGS_URL", raising=False)
+
+    assert EnricherConfig().shipper_backend == "victorialogs"
+
+    empty_yaml = tmp_path / "empty.yaml"
+    empty_yaml.write_text("", encoding="utf-8")
+    assert load_enricher_config(config_file=empty_yaml).shipper_backend == "victorialogs"
+
+    loki_only_yaml = tmp_path / "loki-only.yaml"
+    loki_only_yaml.write_text(
+        """
+shipper:
+  loki:
+    url: http://loki.example.com:3100
+    batchMaxEntries: 42
+""",
+        encoding="utf-8",
+    )
+    loki_cfg = load_enricher_config(config_file=loki_only_yaml)
+    assert loki_cfg.shipper_backend == "loki"
+    assert loki_cfg.batch_max_entries == 42
+
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_URL", "http://vl.example.com:9428")
+    both_cfg = load_enricher_config(config_file=loki_only_yaml)
+    assert both_cfg.shipper_backend == "victorialogs"
+
+    monkeypatch.delenv("NXTFLOW_VICTORIALOGS_URL")
+    monkeypatch.setenv("NXTFLOW_LOKI_URL", "http://env-loki.example.com:3100")
+    assert load_enricher_config(config_file=empty_yaml).shipper_backend == "loki"
+
+    monkeypatch.setenv("NXTFLOW_BACKEND", "victorialogs")
+    assert load_enricher_config(config_file=empty_yaml).shipper_backend == "victorialogs"

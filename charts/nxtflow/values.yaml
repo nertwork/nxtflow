@@ -1,14 +1,22 @@
 # Default values for nxtflow.
-# Standalone mode (tags.standalone=true) deploys the bundled storage backend (Loki by default,
-# or VictoriaLogs / ClickHouse via storage.backend), Prometheus, and Grafana.
-# Integrated mode (tags.standalone=false) connects to your existing Loki/VictoriaLogs/ClickHouse, Prometheus, and Grafana stack.
+# Standalone mode (tags.standalone=true) deploys the bundled storage backend (VictoriaLogs by default,
+# or Loki / ClickHouse via storage.backend), Prometheus, and Grafana.
+# Integrated mode (tags.standalone=false) connects to your existing VictoriaLogs/Loki/ClickHouse, Prometheus, and Grafana stack.
 
 tags:
   standalone: true
 
 storage:
-  # Supported storage backends: "loki" (default), "victorialogs", "clickhouse"
-  backend: "loki"
+  # Supported storage backends: "victorialogs" (default), "loki", "clickhouse"
+  backend: "victorialogs"
+
+bundled:
+  loki:
+    enabled: false
+  victorialogs:
+    # null auto-enables when tags.standalone=true and storage.backend=victorialogs;
+    # set true to deploy bundled VictoriaLogs even when tags.standalone=false (e.g. reusing existing Prometheus/Grafana)
+    enabled: null
 
 nameOverride: ""
 fullnameOverride: ""
@@ -456,6 +464,7 @@ grafana:
   # Bundled Grafana subchart overrides (used when tags.standalone=true)
   plugins:
     - volkovlabs-echarts-panel
+    - victoriametrics-logs-datasource
   sidecar:
     dashboards:
       enabled: true

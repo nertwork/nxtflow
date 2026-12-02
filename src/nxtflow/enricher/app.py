@@ -35,6 +35,7 @@ import yaml
 from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 
 from nxtflow.config import (
+    DEFAULT_BACKEND,
     parse_tls_verify,
     parse_ttl_days,
     validate_backend,
@@ -390,7 +391,7 @@ class EnricherConfig:
     netbox_strip_domain: bool = False
 
     shipper_mode: str = "direct"  # "direct" | "file" | "alloy"
-    shipper_backend: str = "loki"  # "loki" | "victorialogs" | "clickhouse"
+    shipper_backend: str = DEFAULT_BACKEND  # "victorialogs" | "loki" | "clickhouse"
     loki_url: str = ""
     loki_tenant_id: str = ""
     loki_username: str = ""
@@ -497,6 +498,10 @@ def load_enricher_config(
 ) -> EnricherConfig:
     """Load enricher YAML configuration with environment variable overrides."""
     cfg = EnricherConfig()
+    backend_explicit = False
+    loki_url_explicit = False
+    vl_url_explicit = False
+    loki_sec_yaml: dict[str, Any] = {}
     vl_sec_yaml: dict[str, Any] = {}
     ch_sec_yaml: dict[str, Any] = {}
 
@@ -639,10 +644,15 @@ def load_enricher_config(
                 cfg.shipper_mode = str(shipper["mode"]).strip().lower()
             if shipper.get("backend") is not None:
                 cfg.shipper_backend = validate_backend(shipper["backend"])
+                if str(shipper["backend"]).strip():
+                    backend_explicit = True
             loki_sec = shipper.get("loki") or {}
             if isinstance(loki_sec, dict):
+                loki_sec_yaml = loki_sec
                 if loki_sec.get("url") is not None:
                     cfg.loki_url = str(loki_sec["url"]).rstrip("/")
+                    if str(loki_sec["url"]).strip():
+                        loki_url_explicit = True
                 if loki_sec.get("tenantId") is not None:
                     cfg.loki_tenant_id = str(loki_sec["tenantId"])
                 if loki_sec.get("username") is not None:
@@ -657,12 +667,13 @@ def load_enricher_config(
                     cfg.loki_ca_file = str(loki_sec["caFile"])
                 if loki_sec.get("timeoutSeconds") is not None:
                     cfg.loki_timeout_seconds = float(loki_sec["timeoutSeconds"])
-                _apply_batch_settings(cfg, loki_sec)
             vl_sec = shipper.get("victorialogs") or {}
             if isinstance(vl_sec, dict):
                 vl_sec_yaml = vl_sec
                 if vl_sec.get("url") is not None:
                     cfg.victorialogs_url = str(vl_sec["url"]).rstrip("/")
+                    if str(vl_sec["url"]).strip():
+                        vl_url_explicit = True
                 if vl_sec.get("username") is not None:
                     cfg.victorialogs_username = str(vl_sec["username"])
                 if vl_sec.get("password") is not None:
@@ -718,10 +729,7 @@ def load_enricher_config(
     # Environment overrides
     if os.environ.get("NXTFLOW_BACKEND", "").strip():
         cfg.shipper_backend = validate_backend(os.environ["NXTFLOW_BACKEND"])
-    if cfg.shipper_backend == "victorialogs" and vl_sec_yaml:
-        _apply_batch_settings(cfg, vl_sec_yaml)
-    elif cfg.shipper_backend == "clickhouse" and ch_sec_yaml:
-        _apply_batch_settings(cfg, ch_sec_yaml)
+        backend_explicit = True
 
     if os.environ.get("NXTFLOW_SITE", "").strip():
         cfg.site = os.environ["NXTFLOW_SITE"].strip()
@@ -741,6 +749,7 @@ def load_enricher_config(
             cfg.file_path = inp
     if os.environ.get("NXTFLOW_LOKI_URL", "").strip():
         cfg.loki_url = os.environ["NXTFLOW_LOKI_URL"].strip().rstrip("/")
+        loki_url_explicit = True
     if "NXTFLOW_LOKI_TENANT_ID" in os.environ:
         cfg.loki_tenant_id = os.environ["NXTFLOW_LOKI_TENANT_ID"].strip()
     if "NXTFLOW_LOKI_USERNAME" in os.environ:
@@ -758,6 +767,7 @@ def load_enricher_config(
         cfg.clickhouse_tls_verify = parsed_tls
     if os.environ.get("NXTFLOW_VICTORIALOGS_URL", "").strip():
         cfg.victorialogs_url = os.environ["NXTFLOW_VICTORIALOGS_URL"].strip().rstrip("/")
+        vl_url_explicit = True
     if "NXTFLOW_VICTORIALOGS_USERNAME" in os.environ:
         cfg.victorialogs_username = os.environ["NXTFLOW_VICTORIALOGS_USERNAME"].strip()
     elif "NXTFLOW_VICTORIALOGS_USER" in os.environ:
@@ -805,9 +815,27 @@ def load_enricher_config(
             os.environ["NXTFLOW_NAT_CORRELATION_ENABLED"], cfg.nat_correlation_enabled
         )
 
+    if not backend_explicit and loki_url_explicit and not vl_url_explicit:
+        cfg.shipper_backend = "loki"
+    if cfg.shipper_backend == "loki" and loki_sec_yaml:
+        _apply_batch_settings(cfg, loki_sec_yaml)
+    elif cfg.shipper_backend == "victorialogs" and vl_sec_yaml:
+        _apply_batch_settings(cfg, vl_sec_yaml)
+    elif cfg.shipper_backend == "clickhouse" and ch_sec_yaml:
+        _apply_batch_settings(cfg, ch_sec_yaml)
+
     for key, val in overrides.items():
         if val is not None and hasattr(cfg, key):
+            if key == "shipper_backend" and str(val).strip():
+                backend_explicit = True
+            elif key == "loki_url" and str(val).strip():
+                loki_url_explicit = True
+            elif key == "victorialogs_url" and str(val).strip():
+                vl_url_explicit = True
             setattr(cfg, key, val)
+
+    if not backend_explicit and loki_url_explicit and not vl_url_explicit:
+        cfg.shipper_backend = "loki"
 
     cfg.clamp_bounds()
     return cfg
