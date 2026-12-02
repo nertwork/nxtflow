@@ -40,7 +40,7 @@ Launch the Kentik/Netdata-style interactive web explorer alongside your stack:
 docker compose --profile ui up -d nxtflow-ui
 ```
 
-Open **`http://localhost:8082`** (`NXTFLOW_UI_PORT`) for live site/direction/pair filtering in **Flow Explorer** (with `Recent` / `Largest` sorting, `via <nat_dst>` NAT correlation pills, and service port tags), an ECharts Sankey overview, **Host Directory**, and a slide-over **Host Deep-Dive** drawer (observed IPs with `ipinfo.io` lookup, 3-tier Host Traffic Flow Sankey, and 5-tuple sessions).
+Open **`http://localhost:8082`** (`NXTFLOW_UI_PORT`) for live site/direction/pair filtering in **Flow Explorer** (with `Recent` / `Largest` sorting, `via <nat_dst>` NAT correlation pills, and service port tags), dynamic `?exclude=<host>` filtering (`⊘` **Hide** buttons + **Exclude** chip bar), a **Light/Dark theme toggle** (`☀️`/`🌙` in the top bar), an ECharts Sankey overview, **Host Directory**, and a slide-over **Host Deep-Dive** drawer (observed IPs with `ipinfo.io` lookup, 3-tier Host Traffic Flow Sankey, and 5-tuple sessions).
 
 > **Shortcut `Makefile` targets:** `make up`, `make up-demo`, `make up-victorialogs`, `make up-clickhouse`, `make verify`, `make verify-victorialogs`, `make verify-clickhouse`, `make demo`, `make logs`, `make ps`, and `make down` wrap the same Docker Compose workflow.
 
