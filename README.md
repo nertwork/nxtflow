@@ -22,7 +22,7 @@
 ### Interactive Web UI (`nxtflow-ui`)
 
 - **Dynamic Host Exclusion (`?exclude=<host>`):** Click any `⊘` **Hide** button on a host or talker row to filter noisy hosts out of Overview KPIs, Sankey diagrams, and Flow Explorer, with an **Exclude** chip bar to restore individual hosts or clear all.
-- **Light / Dark Theme Toggle (`☀️` / `🌙`):** Switch between dark and light themes from the top bar (persisted in `localStorage`).
+- **Light / Dark Theme Toggle (`☀️` / `🌙`) & Version Badge:** Switch between dark and light themes from the top bar (persisted in `localStorage`), with the active release version badge (e.g., `v0.2.4`, matching `nxtflow --version`) displayed in the header.
 
 <p align="center">
   <img src="assets/screenshots/nxtflow-ui-overview.png" alt="nxtflow-ui Overview Dashboard (Dark Mode)" width="100%" />
@@ -168,15 +168,15 @@ Forward Grafana locally and open `http://localhost:3000/d/nxtflow-overview`:
 kubectl port-forward -n nxtflow svc/nxtflow-grafana 3000:80
 ```
 
-### 2. Integrated (Existing Loki, Prometheus & Grafana)
+### 2. Integrated (Existing VictoriaLogs, Loki, or ClickHouse + Prometheus & Grafana)
 
-Connects to an existing Loki (or VictoriaLogs/ClickHouse) endpoint and provisions `ServiceMonitor`, `PrometheusRule`, and the Grafana dashboard ConfigMap:
+Connects to an existing VictoriaLogs (default), Loki, or ClickHouse endpoint and provisions `ServiceMonitor`, `PrometheusRule`, and the Grafana dashboard ConfigMap:
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
   --namespace monitoring \
   -f examples/values-integrated.yaml \
-  --set externalLoki.url="https://loki.example.com"
+  --set externalVictoriaLogs.url="https://victorialogs.example.com"
 ```
 
 ### 3. Collector-Only (Remote Edge Site)
@@ -243,6 +243,7 @@ Query VictoriaLogs (default) from your terminal:
 
 ```bash
 export NXTFLOW_VICTORIALOGS_URL="http://localhost:9428"
+nxtflow --version
 nxtflow status
 nxtflow summary --range 1h
 nxtflow top-talkers 10 --range 15m
@@ -292,6 +293,7 @@ Every push and pull request runs automated GitHub Actions verification:
 - **Python Lint & Unit Tests:** `ruff` static checks and `pytest` coverage across CLI, enricher, and MCP tools.
 - **Helm Lint, Schema & Template:** `helm lint`, JSON Schema validation (`values.schema.json`), `ct lint`, and multi-mode template rendering tests.
 - **Docker Build & Kind Helm Install:** Builds container images and executes an end-to-end `helm install` + `helm test` inside an ephemeral Kind cluster.
+- **CodeQL, Dependabot & Supply-Chain Security:** Continuous GitHub **CodeQL** static analysis (`codeql.yml` for Python and GitHub Actions), **Dependabot** vulnerability & malware alerts, **Secret Scanning + Push Protection**, and **Private Vulnerability Reporting**.
 
 See [SECURITY.md](SECURITY.md) for architecture details and private vulnerability reporting.
 
@@ -314,7 +316,7 @@ Full hosted documentation is automatically published to **[`https://nertwork.git
 
 Thank you to everyone contributing code, exporter guides, bug reports, and platform improvements to **nxtflow**!
 
-- **[@nertwork](https://github.com/nertwork) (James Farr Gomez)** — Creator & Maintainer (Helm chart architecture, `nxtflow-enricher`, bounded-cardinality Loki pipeline, 18-panel Grafana dashboard, `nxtflow` CLI & FastMCP server).
+- **[@nertwork](https://github.com/nertwork) (James Farr Gomez)** — Creator & Maintainer (Helm chart architecture, `nxtflow-enricher`, multi-backend flow pipeline (VictoriaLogs, Loki, ClickHouse), 18-panel Grafana dashboard, `nxtflow` CLI & FastMCP server).
 
 See the full **[GitHub Contributors Graph](https://github.com/nertwork/nxtflow/graphs/contributors)** and our **[Contributing Guide](CONTRIBUTING.md)** to get involved.
 

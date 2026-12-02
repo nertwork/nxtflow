@@ -4,7 +4,7 @@
 
 # nxtflow Documentation
 
-Welcome to **`nxtflow`** — an open-source, AI-ready NetFlow v5/v9, IPFIX, and sFlow telemetry platform designed for Docker Compose, Kubernetes, Grafana Loki, VictoriaLogs, ClickHouse, Prometheus, and AI coding assistants.
+Welcome to **`nxtflow`** — an open-source, AI-ready NetFlow v5/v9, IPFIX, and sFlow telemetry platform designed for Docker Compose, Kubernetes, VictoriaLogs, Grafana Loki, ClickHouse, Prometheus, and AI coding assistants.
 
 ## Fastest — 60s Setup (Docker Compose)
 
@@ -99,3 +99,4 @@ Every release and pull request is validated through automated GitHub Actions che
 - **Lint, Syntax & Security Audit:** Automated credential, private key, and Python/JSON syntax checks (`scripts/security_audit.py`).
 - **Python Lint & Unit Tests:** `ruff` checks and `pytest` suites covering the CLI, enricher, Compose config, and MCP server.
 - **Helm Lint, Schema & Template:** Multi-mode `helm lint`, `values.schema.json` validation, `ct lint`, and Kind cluster `helm test` smoke tests.
+- **CodeQL & Supply-Chain Security:** Continuous GitHub **CodeQL** analysis (`codeql.yml`), **Dependabot** vulnerability & malware alerts, **Secret Scanning**, and **Private Vulnerability Reporting**.
