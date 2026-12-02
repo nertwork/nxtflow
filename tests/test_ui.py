@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from starlette.testclient import TestClient
 
+from nxtflow import __version__
 from nxtflow.backends import BackendError
 from nxtflow.clickhouse import ClickHouseError
 from nxtflow.config import NxtflowConfig
@@ -69,7 +70,12 @@ def test_ui_serves_html_and_healthz_across_backends() -> None:
     default_client = TestClient(create_app(NxtflowConfig()))
     default_health = default_client.get("/healthz")
     assert default_health.status_code == 200
-    assert default_health.json() == {"status": "ok", "service": "nxtflow-ui", "backend": "victorialogs"}
+    assert default_health.json() == {
+        "status": "ok",
+        "service": "nxtflow-ui",
+        "version": __version__,
+        "backend": "victorialogs",
+    }
 
     for backend in ("loki", "victorialogs", "clickhouse"):
         app = create_app(NxtflowConfig(backend=backend))
@@ -83,6 +89,8 @@ def test_ui_serves_html_and_healthz_across_backends() -> None:
         assert "echarts@5" in html_resp.text
         assert "explorer-sort-toggle" in html_resp.text
         assert "drawer-ips" in html_resp.text
+        assert 'id="app-version"' in html_resp.text
+        assert "setVersionBadge" in html_resp.text
         assert 'href="/favicon.svg"' in html_resp.text
         assert 'href="/favicon.ico"' in html_resp.text
         assert ".innerHTML" not in html_resp.text
@@ -99,7 +107,12 @@ def test_ui_serves_html_and_healthz_across_backends() -> None:
 
         health = client.get("/healthz")
         assert health.status_code == 200
-        assert health.json() == {"status": "ok", "service": "nxtflow-ui", "backend": backend}
+        assert health.json() == {
+            "status": "ok",
+            "service": "nxtflow-ui",
+            "version": __version__,
+            "backend": backend,
+        }
 
     # Verify package resource static files are discoverable via importlib.resources
     static_dir = resources.files("nxtflow.ui").joinpath("static")
@@ -118,8 +131,18 @@ def test_ui_all_api_endpoints_and_cache_control() -> None:
         assert r_status.status_code == 200
         assert r_status.headers["cache-control"] == "no-store"
         assert r_status.json()["backend"] == "loki"
+        assert r_status.json()["version"] == __version__
         assert r_status.json()["active_streams"] == 6
         mock_client.get_status_data.assert_called_with(range_str="5m")
+
+        mock_client.get_status_data.return_value = {
+            **mock_client.get_status_data.return_value,
+            "backend": "victorialogs",
+        }
+        r_status_with_backend = http.get("/api/status?range=5m")
+        assert r_status_with_backend.status_code == 200
+        assert r_status_with_backend.json()["backend"] == "victorialogs"
+        assert r_status_with_backend.json()["version"] == __version__
 
         r_sum = http.get("/api/summary?range=15m&site=&dir=")
         assert r_sum.status_code == 200

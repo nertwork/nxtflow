@@ -5,6 +5,21 @@ All notable changes to `nxtflow` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-02
+
+### Added
+- **Version Display Across CLI, MCP, and Web UI**:
+  - Added `-V` / `--version` flag to the `nxtflow` CLI (`nxtflow 0.2.4`).
+  - Included `"version"` in `nxtflow-mcp` `/healthz` and `nxtflow-ui` `/healthz` & `/api/status` JSON responses.
+  - Added a live header version badge (`v0.2.4`) next to the `nxtflow` brand title in `nxtflow-ui`, populated via `textContent` from `/healthz` and `/api/status`.
+- **GitHub CodeQL Code Scanning**:
+  - Added `.github/workflows/codeql.yml` (`python`, `actions`, `security-and-quality` queries) and hardened existing GitHub Actions workflows with minimal scoped permissions and `env:`-bound variables.
+
+### Security
+- **URL Scheme & TLS Hardening**:
+  - Added `validate_http_url()` in `nxtflow.config` and enforced `http://`/`https://` scheme validation prior to all `urllib.request.urlopen()` calls across `loki`, `victorialogs`, `clickhouse`, and `nxtflow-enricher` (`NetBoxSync` and `FlowShipper`).
+  - Replaced private `ssl._create_unverified_context()` calls with `ssl.create_default_context()` configuration and resolved Ruff `E,F,W,B,S,UP,SIM` code-quality and security checks across `src/nxtflow/`.
+
 ## [0.2.3] - 2026-12-02
 
 ### Changed

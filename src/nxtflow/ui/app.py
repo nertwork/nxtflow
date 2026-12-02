@@ -18,6 +18,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from nxtflow import __version__
 from nxtflow.backends import BackendError, TelemetryBackend, create_backend_client
 from nxtflow.config import NxtflowConfig, clamp_limit, load_config, validate_dir, validate_range
 
@@ -169,14 +170,14 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
         )
 
     async def healthz(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "service": "nxtflow-ui", "backend": cfg.backend})
+        return JSONResponse({"status": "ok", "service": "nxtflow-ui", "version": __version__, "backend": cfg.backend})
 
     async def api_status(request: Request) -> Response:
         async def _call() -> dict[str, Any]:
             range_str = _parse_range_param(request, default="5m")
             data = await _run_backend(lambda c: c.get_status_data(range_str=range_str))
-            if isinstance(data, dict) and "backend" not in data:
-                return {**data, "backend": cfg.backend}
+            if isinstance(data, dict):
+                return {"backend": cfg.backend, **data, "version": __version__}
             return data
 
         return await _handle_api(_call)
@@ -385,7 +386,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         description="nxtflow interactive NetFlow/IPFIX/sFlow web dashboard",
     )
     parser.add_argument("--host", default=env_host, help=f"HTTP bind host (default: {DEFAULT_UI_HOST})")
-    parser.add_argument("--port", type=_valid_port, default=env_port, help=f"HTTP bind port (default: {DEFAULT_UI_PORT})")
+    parser.add_argument(
+        "--port",
+        type=_valid_port,
+        default=env_port,
+        help=f"HTTP bind port (default: {DEFAULT_UI_PORT})",
+    )
     parser.add_argument(
         "--backend",
         choices=("loki", "victorialogs", "clickhouse"),

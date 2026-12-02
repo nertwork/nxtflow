@@ -29,6 +29,7 @@ from nxtflow.config import (
     sanitize_url_for_display,
     validate_dir,
     validate_header_value,
+    validate_http_url,
     validate_range,
     validate_sql_identifier,
 )
@@ -114,7 +115,10 @@ class ClickHouseClient:
             query_args[f"param_{key}"] = str(val)
         qs = urllib.parse.urlencode(query_args)
         base = self.config.clickhouse_url.rstrip("/")
-        url = f"{base}/?{qs}" if qs else f"{base}/"
+        try:
+            url = validate_http_url(f"{base}/?{qs}" if qs else f"{base}/", "clickhouse_url")
+        except ValueError as exc:
+            raise ClickHouseError(str(exc)) from exc
         headers = self._build_headers()
 
         try:
@@ -124,7 +128,7 @@ class ClickHouseClient:
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(
+            with urllib.request.urlopen(  # scheme validated via validate_http_url
                 req,
                 timeout=self.config.timeout_seconds,
                 context=self._ssl_ctx,

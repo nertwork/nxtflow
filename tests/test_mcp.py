@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from starlette.testclient import TestClient
 
+from nxtflow import __version__
 from nxtflow.config import NxtflowConfig
 from nxtflow.loki import LokiError
 from nxtflow.mcp_server import create_server, parse_args
@@ -38,6 +39,7 @@ def test_mcp_registers_all_10_tools_and_healthz() -> None:
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
+    assert resp.json()["version"] == __version__
     assert resp.json()["backend"] == "victorialogs"
 
 
@@ -217,6 +219,7 @@ def test_mcp_routes_victorialogs_and_clickhouse_backends() -> None:
         client = TestClient(app)
         health = client.get("/healthz")
         assert health.status_code == 200
+        assert health.json()["version"] == __version__
         assert health.json()["backend"] == backend
 
         async def call_status(server: object = mcp) -> dict:

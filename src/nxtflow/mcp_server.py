@@ -11,6 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from nxtflow import __version__
 from nxtflow.backends import BackendError, TelemetryBackend, create_backend_client
 from nxtflow.config import NxtflowConfig, clamp_limit, load_config, validate_dir, validate_range
 from nxtflow.loki import LokiClient, LokiError  # noqa: F401 - exported for compatibility
@@ -33,7 +34,7 @@ def create_server(
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "service": "nxtflow-mcp", "backend": cfg.backend})
+        return JSONResponse({"status": "ok", "service": "nxtflow-mcp", "version": __version__, "backend": cfg.backend})
 
     @mcp.tool()
     def nxtflow_status(range_str: str = "5m") -> str:
@@ -248,10 +249,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     env_transport = raw_transport if raw_transport in _VALID_TRANSPORTS else "stdio"
 
     raw_host = os.environ.get("NXTFLOW_MCP_HOST", "127.0.0.1").strip()
-    if not raw_host or "://" in raw_host or any(ch.isspace() for ch in raw_host):
-        env_host = "127.0.0.1"
-    else:
-        env_host = raw_host
+    env_host = "127.0.0.1" if not raw_host or "://" in raw_host or any(ch.isspace() for ch in raw_host) else raw_host
 
     raw_port = os.environ.get("NXTFLOW_MCP_PORT", "").strip()
     env_port = 8000

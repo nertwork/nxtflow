@@ -162,10 +162,34 @@
       flex-shrink: 0;
     }
 
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
     .brand-name {
       font-weight: 700;
       font-size: 15px;
       letter-spacing: -0.02em;
+    }
+
+    .version-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      letter-spacing: 0.01em;
+      color: var(--cyan);
+      background: var(--cyan-dim);
+      border: 1px solid rgba(0, 212, 255, 0.32);
+    }
+
+    .version-badge:empty {
+      display: none;
     }
 
     .brand-sub {
@@ -1296,7 +1320,10 @@
           </svg>
         </div>
         <div>
-          <span class="brand-name">nxtflow</span>
+          <div class="brand-title-row">
+            <span class="brand-name">nxtflow</span>
+            <span class="version-badge mono" id="app-version"></span>
+          </div>
           <span class="brand-sub">NetFlow · IPFIX · sFlow Telemetry</span>
         </div>
       </a>
@@ -2205,8 +2232,20 @@
         row.replaceChildren(...buttons);
       }
 
+      function setVersionBadge(rawVersion) {
+        const badge = $("app-version");
+        if (!badge) return;
+        const cleaned = String(rawVersion || "").trim().replace(/^v/i, "");
+        if (!cleaned) return;
+        badge.textContent = `v${cleaned}`;
+        badge.title = `nxtflow v${cleaned}`;
+      }
+
       function renderStatus(st) {
         state.lastStatus = st;
+        if (st && st.version) {
+          setVersionBadge(st.version);
+        }
         const backend = st.backend || "loki";
         const active = Number(st.active_streams || 0);
         const expected = Number(st.expected_streams || 0);
@@ -3262,6 +3301,11 @@
         readUrlState();
         bindEvents();
         syncControlsUi();
+        apiGet("/healthz")
+          .then((h) => {
+            if (h && h.version) setVersionBadge(h.version);
+          })
+          .catch(() => {});
         resetAutoRefresh();
         refreshAll();
         if (state.host) {

@@ -36,7 +36,7 @@ Multi-protocol **NetFlow v5/v9, IPFIX, and sFlow v5** Kubernetes observability p
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
-  --version 0.2.3 \
+  --version 0.2.4 \
   --namespace nxtflow --create-namespace \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-standalone.yaml
 ```
@@ -45,7 +45,7 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
-  --version 0.2.3 \
+  --version 0.2.4 \
   --namespace nxtflow --create-namespace \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-loki.yaml
 ```
@@ -54,7 +54,7 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
-  --version 0.2.3 \
+  --version 0.2.4 \
   --namespace nxtflow --create-namespace \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-clickhouse.yaml
 ```
@@ -63,7 +63,7 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
-  --version 0.2.3 \
+  --version 0.2.4 \
   --namespace monitoring \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-integrated.yaml \
   --set externalLoki.url="https://loki.example.com"
@@ -73,7 +73,7 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
 
 ```bash
 helm install nxtflow-edge oci://ghcr.io/nertwork/charts/nxtflow \
-  --version 0.2.3 \
+  --version 0.2.4 \
   --namespace nxtflow --create-namespace \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-collector-only.yaml \
   --set collector.site="edge-west" \
@@ -119,6 +119,6 @@ See [`values.yaml`](values.yaml) and [`values.schema.json`](values.schema.json) 
 ## Upgrade & Uninstall
 
 ```bash
-helm upgrade nxtflow oci://ghcr.io/nertwork/charts/nxtflow --version 0.2.3 -n nxtflow -f values.yaml
+helm upgrade nxtflow oci://ghcr.io/nertwork/charts/nxtflow --version 0.2.4 -n nxtflow -f values.yaml
 helm uninstall nxtflow -n nxtflow
 ```

@@ -34,6 +34,7 @@ from nxtflow.config import (
     sanitize_url_for_display,
     validate_dir,
     validate_header_value,
+    validate_http_url,
     validate_range,
 )
 
@@ -93,11 +94,14 @@ class VictoriaLogsClient:
 
     def _post_raw(self, endpoint: str, params: dict[str, Any] | None = None) -> str:
         body_bytes = urllib.parse.urlencode(params or {}).encode("utf-8")
-        url = f"{self.config.victorialogs_url.rstrip('/')}{endpoint}"
+        try:
+            url = validate_http_url(f"{self.config.victorialogs_url.rstrip('/')}{endpoint}", "victorialogs_url")
+        except ValueError as exc:
+            raise VictoriaLogsError(str(exc)) from exc
         headers = self._build_headers()
         try:
             req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
-            with urllib.request.urlopen(
+            with urllib.request.urlopen(  # scheme validated via validate_http_url
                 req,
                 timeout=self.config.timeout_seconds,
                 context=self._ssl_ctx,

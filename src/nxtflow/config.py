@@ -202,6 +202,17 @@ def sanitize_url_for_display(url: str | None) -> str:
     return raw
 
 
+def validate_http_url(url: str, label: str = "URL") -> str:
+    """Ensure *url* uses an explicit http:// or https:// scheme and non-empty host."""
+    cleaned = str(url or "").strip()
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(
+            f"Invalid {label} {sanitize_url_for_display(cleaned)!r}: only http:// and https:// URLs are permitted"
+        )
+    return cleaned
+
+
 def validate_header_value(value: Any, label: str = "header value") -> str:
     """Reject CR, LF, and NUL characters in HTTP header-bound config values."""
     if value is None:
@@ -379,22 +390,40 @@ def load_config(
             cfg.victorialogs_url = str(raw_vl_url).rstrip("/")
             if str(raw_vl_url).strip():
                 vl_url_explicit = True
-        raw_vl_usr = data.get("victorialogs_user") if data.get("victorialogs_user") is not None else vl_sec.get("username")
+        raw_vl_usr = (
+            data.get("victorialogs_user") if data.get("victorialogs_user") is not None else vl_sec.get("username")
+        )
         if raw_vl_usr is not None:
             cfg.victorialogs_user = str(raw_vl_usr)
-        raw_vl_pwd = data.get("victorialogs_password") if data.get("victorialogs_password") is not None else vl_sec.get("password")
+        raw_vl_pwd = (
+            data.get("victorialogs_password")
+            if data.get("victorialogs_password") is not None
+            else vl_sec.get("password")
+        )
         if raw_vl_pwd is not None:
             cfg.victorialogs_password = str(raw_vl_pwd)
-        raw_vl_tok = data.get("victorialogs_token") if data.get("victorialogs_token") is not None else vl_sec.get("bearerToken")
+        raw_vl_tok = (
+            data.get("victorialogs_token") if data.get("victorialogs_token") is not None else vl_sec.get("bearerToken")
+        )
         if raw_vl_tok is not None:
             cfg.victorialogs_token = str(raw_vl_tok)
-        raw_vl_aid = data.get("victorialogs_account_id") if data.get("victorialogs_account_id") is not None else vl_sec.get("accountId")
+        raw_vl_aid = (
+            data.get("victorialogs_account_id")
+            if data.get("victorialogs_account_id") is not None
+            else vl_sec.get("accountId")
+        )
         if raw_vl_aid is not None:
             cfg.victorialogs_account_id = str(raw_vl_aid)
-        raw_vl_pid = data.get("victorialogs_project_id") if data.get("victorialogs_project_id") is not None else vl_sec.get("projectId")
+        raw_vl_pid = (
+            data.get("victorialogs_project_id")
+            if data.get("victorialogs_project_id") is not None
+            else vl_sec.get("projectId")
+        )
         if raw_vl_pid is not None:
             cfg.victorialogs_project_id = str(raw_vl_pid)
-        raw_vl_tls = data.get("victorialogs_tls_verify") if "victorialogs_tls_verify" in data else vl_sec.get("tlsVerify")
+        raw_vl_tls = (
+            data.get("victorialogs_tls_verify") if "victorialogs_tls_verify" in data else vl_sec.get("tlsVerify")
+        )
         if raw_vl_tls is not None:
             cfg.victorialogs_tls_verify = parse_tls_verify(raw_vl_tls)
 
@@ -402,7 +431,9 @@ def load_config(
         raw_ch_url = data.get("clickhouse_url") if data.get("clickhouse_url") is not None else ch_sec.get("url")
         if raw_ch_url is not None:
             cfg.clickhouse_url = str(raw_ch_url).rstrip("/")
-        raw_ch_db = data.get("clickhouse_database") if data.get("clickhouse_database") is not None else ch_sec.get("database")
+        raw_ch_db = (
+            data.get("clickhouse_database") if data.get("clickhouse_database") is not None else ch_sec.get("database")
+        )
         if raw_ch_db is not None:
             cfg.clickhouse_database = validate_sql_identifier(str(raw_ch_db), "clickhouse_database")
         raw_ch_tbl = data.get("clickhouse_table") if data.get("clickhouse_table") is not None else ch_sec.get("table")
@@ -411,10 +442,14 @@ def load_config(
         raw_ch_usr = data.get("clickhouse_user") if data.get("clickhouse_user") is not None else ch_sec.get("username")
         if raw_ch_usr is not None:
             cfg.clickhouse_user = str(raw_ch_usr)
-        raw_ch_pwd = data.get("clickhouse_password") if data.get("clickhouse_password") is not None else ch_sec.get("password")
+        raw_ch_pwd = (
+            data.get("clickhouse_password") if data.get("clickhouse_password") is not None else ch_sec.get("password")
+        )
         if raw_ch_pwd is not None:
             cfg.clickhouse_password = str(raw_ch_pwd)
-        raw_ch_ttl = data.get("clickhouse_ttl_days") if data.get("clickhouse_ttl_days") is not None else ch_sec.get("ttlDays")
+        raw_ch_ttl = (
+            data.get("clickhouse_ttl_days") if data.get("clickhouse_ttl_days") is not None else ch_sec.get("ttlDays")
+        )
         if raw_ch_ttl is not None:
             cfg.clickhouse_ttl_days = parse_ttl_days(raw_ch_ttl)
         raw_ch_tls = data.get("clickhouse_tls_verify") if "clickhouse_tls_verify" in data else ch_sec.get("tlsVerify")
