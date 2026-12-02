@@ -1,6 +1,6 @@
 # Standalone vs. Integrated Deployment Modes
 
-The `charts/nxtflow` Helm chart supports three deployment topologies controlled by `tags.standalone`, `storage.backend` (`loki`, `victorialogs`, or `clickhouse`), and external backend URLs.
+The `charts/nxtflow` Helm chart supports three deployment topologies controlled by `tags.standalone`, `storage.backend` (`victorialogs` default, `loki`, or `clickhouse`), and external backend URLs.
 
 ## Mode Comparison
 
@@ -58,7 +58,7 @@ Use Integrated mode when your cluster already runs Loki, VictoriaLogs, or ClickH
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
   --namespace monitoring \
   -f examples/values-integrated.yaml \
-  --set externalLoki.url="https://loki.example.com"
+  --set externalVictoriaLogs.url="https://victorialogs.example.com"
 ```
 
 ### Configuration Guardrails
@@ -80,7 +80,7 @@ helm install nxtflow-branch oci://ghcr.io/nertwork/charts/nxtflow \
   --set externalVictoriaLogs.url="https://victorialogs.example.com"
 ```
 
-Every site registers dynamically in the Grafana `Site` dropdown via `label_values({job="nxtflow"}, site)` and appears in `nxtflow status`.
+Every site registers dynamically in the Grafana `Site` dropdown (LogsQL field values in VictoriaLogs, `label_values({job="nxtflow"}, site)` in Loki, or `DISTINCT site` in ClickHouse) and appears in `nxtflow status`.
 
 ## Sankey Visualization Engine (`echarts` vs. `netsage`)
 
@@ -89,7 +89,7 @@ Every site registers dynamically in the Grafana `Site` dropdown via `label_value
 
 ## Interactive Web UI (`ui.enabled`) & Pre-NAT Correlation
 
-- **Interactive Web Explorer (`ui.enabled=true`):** Deploys `nxtflow-ui` on port `8080` (with optional `ui.ingress` and automatic wiring to whichever `storage.backend` is active). Provides live `site`/`dir`/`pair` flow browsing, `via <nat_dst>` NAT correlation pills, Host Deep-Dive drawers with observed IPs + 3-tier Host Sankey, and click-to-pivot 5-tuple sessions alongside Grafana's `dataLinks` and `Host & Flow Deep-Dive` panel.
+- **Interactive Web Explorer (`ui.enabled=true`):** Deploys `nxtflow-ui` on port `8080` (with optional `ui.ingress` and automatic wiring to whichever `storage.backend` is active). Displays the running release version badge in the header and provides live `site`/`dir`/`pair` flow browsing, `via <nat_dst>` NAT correlation pills, Host Deep-Dive drawers with observed IPs + 3-tier Host Sankey, and click-to-pivot 5-tuple sessions alongside Grafana's `dataLinks` and `Host & Flow Deep-Dive` panel.
 - **5-Tuple Pre-NAT Reverse-Correlation (`enricher.classification.natCorrelation`):** Enabled by default (`enabled: true`, `ttlSeconds: 600`, `maxEntries: 100000`) in `configmap-enricher.yaml` so pre-NAT router WAN downloads (`external-cdn -> wan-gateway`) correlate back to the internal host (`external-cdn -> (via wan-gateway) -> internal-host`).
 
 ## Alloy Sidecar Mode

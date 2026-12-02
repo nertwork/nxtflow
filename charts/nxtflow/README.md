@@ -4,7 +4,7 @@
   <img src="https://raw.githubusercontent.com/nertwork/nxtflow/main/assets/nxtflow-icon.png" width="96" alt="nxtflow icon" />
 </p>
 
-Multi-protocol **NetFlow v5/v9, IPFIX, and sFlow v5** Kubernetes observability platform pairing upstream [`netsampler/goflow2`](https://github.com/netsampler/goflow2) with `nxtflow-enricher`, multi-backend flow storage (**Grafana Loki**, **VictoriaLogs**, or **ClickHouse**), Prometheus metrics & alerts, an 18-panel Grafana Sankey dashboard, and the read-only `nxtflow-mcp` server.
+Multi-protocol **NetFlow v5/v9, IPFIX, and sFlow v5** Kubernetes observability platform pairing upstream [`netsampler/goflow2`](https://github.com/netsampler/goflow2) with `nxtflow-enricher`, multi-backend flow storage (**VictoriaLogs** default, **Grafana Loki**, or **ClickHouse**), Prometheus metrics & alerts, an 18-panel Grafana Sankey dashboard, and the read-only `nxtflow-mcp` server.
 
 ---
 
@@ -59,14 +59,14 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-clickhouse.yaml
 ```
 
-### Integrated (Existing Loki, Prometheus & Grafana)
+### Integrated (Existing VictoriaLogs, Loki, or ClickHouse + Prometheus & Grafana)
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
   --version 0.2.4 \
   --namespace monitoring \
   -f https://raw.githubusercontent.com/nertwork/nxtflow/main/examples/values-integrated.yaml \
-  --set externalLoki.url="https://loki.example.com"
+  --set externalVictoriaLogs.url="https://victorialogs.example.com"
 ```
 
 ### Collector-Only (Remote Edge Site)

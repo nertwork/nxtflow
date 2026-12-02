@@ -25,7 +25,7 @@
 | `nxtflow directory` | — | Discovered IP-to-hostname directory |
 | `nxtflow config` | — | Display active configuration with secrets redacted |
 
-Common flags work before or after any subcommand: `--range 1h`, `--site <site>`, `--dir up|down|lan`, `-n <limit>`, `--json`, `--config <path>`.
+Common flags work before or after any subcommand: `--range 1h`, `--site <site>`, `--dir up|down|lan`, `-n <limit>`, `--json`, `--config <path>`, and `--version` (`nxtflow --version`, matching the version badge shown in `nxtflow-ui`).
 
 ---
 
