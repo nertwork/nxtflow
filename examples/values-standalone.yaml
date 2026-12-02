@@ -1,4 +1,4 @@
-# Standalone all-in-one deployment (bundled Loki, Prometheus, Grafana, Collector, Enricher, and MCP)
+# Standalone all-in-one deployment (bundled VictoriaLogs default, Prometheus, Grafana, Collector, Enricher, and MCP)
 tags:
   standalone: true
 

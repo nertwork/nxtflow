@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-DEFAULT_BACKEND = "loki"
+DEFAULT_BACKEND = "victorialogs"
 DEFAULT_LOKI_URL = "http://localhost:3100"
 DEFAULT_VICTORIALOGS_URL = "http://localhost:9428"
 DEFAULT_CLICKHOUSE_URL = "http://localhost:8123"
@@ -317,6 +317,9 @@ def load_config(
 ) -> NxtflowConfig:
     """Load configuration with precedence: defaults < YAML < env < explicit overrides."""
     cfg = NxtflowConfig()
+    backend_explicit = False
+    loki_url_explicit = False
+    vl_url_explicit = False
 
     env_cfg_path = os.environ.get("NXTFLOW_CONFIG_FILE", "").strip()
     default_cfg_path = Path.home() / ".config" / "nxtflow" / "config.yaml"
@@ -344,10 +347,14 @@ def load_config(
         raw_backend = data.get("backend") if data.get("backend") is not None else storage_sec.get("backend")
         if raw_backend is not None:
             cfg.backend = validate_backend(raw_backend)
+            if str(raw_backend).strip():
+                backend_explicit = True
 
         raw_url = data.get("loki_url") if data.get("loki_url") is not None else loki_sec.get("url")
         if raw_url is not None:
             cfg.loki_url = str(raw_url).rstrip("/")
+            if str(raw_url).strip():
+                loki_url_explicit = True
         if data.get("job") is not None:
             cfg.job = str(data["job"])
         raw_tls = data.get("tls_verify") if "tls_verify" in data else loki_sec.get("tlsVerify")
@@ -370,6 +377,8 @@ def load_config(
         raw_vl_url = data.get("victorialogs_url") if data.get("victorialogs_url") is not None else vl_sec.get("url")
         if raw_vl_url is not None:
             cfg.victorialogs_url = str(raw_vl_url).rstrip("/")
+            if str(raw_vl_url).strip():
+                vl_url_explicit = True
         raw_vl_usr = data.get("victorialogs_user") if data.get("victorialogs_user") is not None else vl_sec.get("username")
         if raw_vl_usr is not None:
             cfg.victorialogs_user = str(raw_vl_usr)
@@ -432,8 +441,10 @@ def load_config(
     # Environment overrides
     if "NXTFLOW_BACKEND" in os.environ and os.environ["NXTFLOW_BACKEND"].strip():
         cfg.backend = validate_backend(os.environ["NXTFLOW_BACKEND"])
+        backend_explicit = True
     if "NXTFLOW_LOKI_URL" in os.environ and os.environ["NXTFLOW_LOKI_URL"].strip():
         cfg.loki_url = os.environ["NXTFLOW_LOKI_URL"].strip().rstrip("/")
+        loki_url_explicit = True
     if "NXTFLOW_JOB" in os.environ and os.environ["NXTFLOW_JOB"].strip():
         cfg.job = os.environ["NXTFLOW_JOB"].strip()
     if "NXTFLOW_TLS_VERIFY" in os.environ:
@@ -451,6 +462,7 @@ def load_config(
 
     if "NXTFLOW_VICTORIALOGS_URL" in os.environ and os.environ["NXTFLOW_VICTORIALOGS_URL"].strip():
         cfg.victorialogs_url = os.environ["NXTFLOW_VICTORIALOGS_URL"].strip().rstrip("/")
+        vl_url_explicit = True
     if "NXTFLOW_VICTORIALOGS_USER" in os.environ:
         cfg.victorialogs_user = os.environ["NXTFLOW_VICTORIALOGS_USER"].strip()
     elif "NXTFLOW_VICTORIALOGS_USERNAME" in os.environ:
@@ -504,8 +516,14 @@ def load_config(
     for key, val in overrides.items():
         if val is not None and hasattr(cfg, key):
             if key == "backend":
+                if str(val).strip():
+                    backend_explicit = True
                 val = validate_backend(val)
             elif key in ("loki_url", "victorialogs_url", "clickhouse_url"):
+                if key == "loki_url" and str(val).strip():
+                    loki_url_explicit = True
+                elif key == "victorialogs_url" and str(val).strip():
+                    vl_url_explicit = True
                 val = str(val).rstrip("/")
             elif key in ("clickhouse_database", "clickhouse_table"):
                 val = validate_sql_identifier(str(val), key)
@@ -516,6 +534,9 @@ def load_config(
             elif key == "excluded_hosts":
                 val = parse_excluded_hosts(val)
             setattr(cfg, key, val)
+
+    if not backend_explicit and loki_url_explicit and not vl_url_explicit:
+        cfg.backend = "loki"
 
     cfg.backend = validate_backend(cfg.backend)
     cfg.clickhouse_database = validate_sql_identifier(cfg.clickhouse_database, "clickhouse_database")

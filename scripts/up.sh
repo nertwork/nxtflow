@@ -33,8 +33,8 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: $0 [--backend loki|victorialogs|clickhouse] [--demo] [--build]"
-      echo "  --backend  Storage backend to start (default: \$NXTFLOW_BACKEND or loki)"
+      echo "Usage: $0 [--backend victorialogs|loki|clickhouse] [--demo] [--build]"
+      echo "  --backend  Storage backend to start (default: \$NXTFLOW_BACKEND or victorialogs)"
       echo "  --demo     Also start the synthetic NetFlow demo-generator profile"
       echo "  --build    Force rebuilding local enricher and mcp images"
       exit 0
@@ -56,13 +56,13 @@ set -a
 . ./.env
 set +a
 
-BACKEND="${CLI_BACKEND:-${ENV_BACKEND:-${NXTFLOW_BACKEND:-loki}}}"
+BACKEND="${CLI_BACKEND:-${ENV_BACKEND:-${NXTFLOW_BACKEND:-victorialogs}}}"
 BACKEND="$(printf '%s' "$BACKEND" | tr '[:upper:]' '[:lower:]')"
 case "$BACKEND" in
   loki|victorialogs|clickhouse)
     ;;
   *)
-    echo "Unsupported backend '$BACKEND' (expected: loki, victorialogs, or clickhouse)" >&2
+    echo "Unsupported backend '$BACKEND' (expected: victorialogs, loki, or clickhouse)" >&2
     exit 2
     ;;
 esac
@@ -73,12 +73,12 @@ fi
 
 COMPOSE_ARGS=()
 SCALE_ARGS=()
-if [ "$BACKEND" = "victorialogs" ]; then
-  COMPOSE_ARGS+=(--profile victorialogs)
-  SCALE_ARGS+=(--scale loki=0)
+if [ "$BACKEND" = "loki" ]; then
+  COMPOSE_ARGS+=(--profile loki)
+  SCALE_ARGS+=(--scale victorialogs=0)
 elif [ "$BACKEND" = "clickhouse" ]; then
   COMPOSE_ARGS+=(--profile clickhouse)
-  SCALE_ARGS+=(--scale loki=0)
+  SCALE_ARGS+=(--scale victorialogs=0)
 fi
 
 if [ "$DEMO_MODE" = true ]; then

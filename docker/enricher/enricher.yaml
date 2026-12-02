@@ -59,7 +59,7 @@ netbox:
 
 shipper:
   mode: "direct"
-  backend: "loki"
+  backend: "victorialogs"
   loki:
     url: "http://loki:3100"
     tenantId: ""

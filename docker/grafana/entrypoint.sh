@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-BACKEND="$(printf '%s' "${NXTFLOW_BACKEND:-loki}" | tr '[:upper:]' '[:lower:]')"
+BACKEND="$(printf '%s' "${NXTFLOW_BACKEND:-victorialogs}" | tr '[:upper:]' '[:lower:]')"
 JOB_NAME="${NXTFLOW_JOB:-nxtflow}"
 
 SRC_DASH_DIR="/etc/grafana/dashboards-src"

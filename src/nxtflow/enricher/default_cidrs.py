@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 
 PROTO_MAP: dict[int, str] = {
     1: "ICMP",
@@ -206,6 +207,9 @@ _RAW_PUBLIC_CIDRS: list[tuple[str, str]] = [
     ("143.244.128.0/17", "digitalocean"),
     ("164.92.0.0/16", "digitalocean"),
     ("149.137.0.0/16", "backblaze"),
+    ("104.153.232.0/21", "backblaze"),
+    ("206.190.208.0/20", "backblaze"),
+    ("45.11.36.0/22", "backblaze"),
     ("162.125.0.0/16", "dropbox"),
     ("216.150.0.0/16", "vercel"),
     ("199.7.48.0/21", "steam"),
@@ -234,8 +238,60 @@ _V6_CIDRS: list[tuple[ipaddress.IPv6Network, str]] = sorted(
 PUBLIC_CIDRS: list[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, str]] = [*_V4_CIDRS, *_V6_CIDRS]
 
 
-def simplify_rdns(hostname: str, extra_services: dict[str, str] | None = None) -> str:
-    """Map an rDNS PTR hostname to a canonical service label or registered 2-label domain."""
+RESIDENTIAL_ISP_DOMAINS: frozenset[str] = frozenset(
+    {
+        "spectrum.com",
+        "rr.com",
+        "charter.com",
+        "comcast.net",
+        "comcastbusiness.net",
+        "verizon.net",
+        "frontiernet.net",
+        "att.net",
+        "sbcglobal.net",
+        "cox.net",
+        "centurylink.net",
+        "qwest.net",
+        "optimum.net",
+        "suddenlink.net",
+        "mediacombb.net",
+        "windstream.net",
+        "rcn.com",
+        "wowway.com",
+        "sonic.net",
+        "shawcable.net",
+        "rogers.com",
+        "telus.net",
+        "bell.ca",
+        "btcentralplus.com",
+        "virginm.net",
+        "skybroadband.com",
+        "t-ipconnect.de",
+        "vodafone.de",
+    }
+)
+
+_DYNAMIC_HOST_LABEL_RE = re.compile(
+    r"^(?:cpe-|pool-|dhcp-|dyn-|c-\d+-\d+-|syn-\d+-\d+-\d+-\d+$)",
+    re.ASCII,
+)
+_DYNAMIC_SUBDOMAIN_RE = re.compile(
+    r"\.(?:res|fios|hsd\d+)\.",
+    re.ASCII,
+)
+
+
+def _is_residential_or_dynamic_ptr(hostname: str, parts: list[str]) -> bool:
+    """Return True when a PTR hostname belongs to a residential/dynamic ISP pool."""
+    if any(hostname == dom or hostname.endswith("." + dom) for dom in RESIDENTIAL_ISP_DOMAINS):
+        return True
+    if _DYNAMIC_SUBDOMAIN_RE.search(hostname):
+        return True
+    return bool(parts and _DYNAMIC_HOST_LABEL_RE.match(parts[0]))
+
+
+def simplify_rdns(hostname: str, extra_services: dict[str, str] | None = None) -> str | None:
+    """Map an rDNS PTR hostname to a canonical service label, 2-label domain, or None for residential/dynamic PTRs."""
     h = hostname.strip().rstrip(".").lower()
     if not h:
         return hostname
@@ -253,6 +309,9 @@ def simplify_rdns(hostname: str, extra_services: dict[str, str] | None = None) -
     for suffix, label in sorted(merged.items(), key=lambda kv: (-len(kv[0]), kv[0])):
         if h == suffix or h.endswith("." + suffix):
             return label
+
+    if _is_residential_or_dynamic_ptr(h, parts):
+        return None
 
     if len(parts) >= 2:
         return ".".join(parts[-2:])

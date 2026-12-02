@@ -16,13 +16,13 @@ The `charts/nxtflow` Helm chart supports three deployment topologies controlled 
 | `nxtflow-mcp` Server | Enabled | Enabled | Disabled |
 | Example Values Files | `values-standalone.yaml`, `values-victorialogs.yaml`, `values-clickhouse.yaml` | `examples/values-integrated.yaml` | `examples/values-collector-only.yaml` |
 
-## Storage Backend Comparison
+## Storage Backend Comparison (Performance & Footprint)
 
-| Backend | `storage.backend` | Bundled Helm Option | External Helm Config | Example Values |
-|---|---|---|---|---|
-| **Loki** (default) | `loki` | `bundled.loki.enabled` / `tags.standalone=true` | `externalLoki.url` | `examples/values-standalone.yaml` |
-| **VictoriaLogs** | `victorialogs` | `bundled.victorialogs.enabled` | `externalVictoriaLogs.url` | `examples/values-victorialogs.yaml` |
-| **ClickHouse** | `clickhouse` | `bundled.clickhouse.enabled` | `externalClickHouse.url` | `examples/values-clickhouse.yaml` |
+| Backend | `storage.backend` | `5m–24h` / `7d–30d` Latency | RAM Footprint | Series Cap & Architecture | Example Values |
+|---|---|---|---|---|---|
+| **VictoriaLogs** (default) | `victorialogs` | **76ms–185ms** / **150ms–1.5s** | **~200–350 MiB** | Single binary, **zero `5,000`-series cap** | `examples/values-standalone.yaml` |
+| **Loki** | `loki` | 300ms–2s+ / 5s–30s+ | 1–2 GiB | Multi-component / TSDB, `5,000`-series cap | `examples/values-loki.yaml` |
+| **ClickHouse** | `clickhouse` | **10ms–60ms** / **10ms–80ms** (30d+ OLAP) | 1–4 GiB | Columnar `MergeTree` SQL, zero series cap | `examples/values-clickhouse.yaml` |
 
 ## 0. Docker Compose (Single-Host / Homelab)
 
@@ -30,13 +30,13 @@ For single-host Docker setups without Kubernetes, use the root `docker-compose.y
 
 ```bash
 cp .env.example .env
-./scripts/up.sh --demo                              # Loki (default)
-./scripts/up.sh --backend victorialogs --demo       # VictoriaLogs
+./scripts/up.sh --demo                              # VictoriaLogs (default)
+./scripts/up.sh --backend loki --demo               # Grafana Loki
 ./scripts/up.sh --backend clickhouse --demo         # ClickHouse
 ./scripts/verify-stack.sh
 ```
 
-All host ports, `NXTFLOW_BACKEND`, `NXTFLOW_SITE`, retention/TTL settings, and Grafana admin credentials are configured in `.env`. Grafana automatically provisions the active backend datasource (`Loki`, `VictoriaLogs`, or `ClickHouse`) + `Prometheus` alongside the matching `nxtflow-overview` dashboard.
+All host ports, `NXTFLOW_BACKEND`, `NXTFLOW_SITE`, retention/TTL settings, and Grafana admin credentials are configured in `.env`. Grafana automatically provisions the active backend datasource (`VictoriaLogs`, `Loki`, or `ClickHouse`) + `Prometheus` alongside the matching `nxtflow-overview` dashboard.
 
 ## 1. Standalone Mode
 
@@ -48,11 +48,11 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
   -f examples/values-standalone.yaml
 ```
 
-Bundled subcharts (`grafana-community/loki`, `prometheus-community/prometheus`, `grafana-community/grafana`) are automatically wired via `secret-grafana-datasources.yaml` using your release name (`http://<release>-loki:3100` and `http://<release>-prometheus-server:80`).
+By default (`storage.backend=victorialogs`), this deploys bundled **VictoriaLogs** (`StatefulSet`), minimal `prometheus`, and `grafana` (with `victoriametrics-logs-datasource` + `volkovlabs-echarts-panel`), automatically wired via `secret-grafana-datasources.yaml` (`http://<release>-nxtflow-victorialogs:9428` and `http://<release>-prometheus-server:80`). Use `examples/values-loki.yaml` or `examples/values-clickhouse.yaml` to select Loki or ClickHouse instead.
 
 ## 2. Integrated Mode
 
-Use Integrated mode when your cluster already runs Loki, `kube-prometheus-stack`, and Grafana with sidecar discovery:
+Use Integrated mode when your cluster already runs Loki, VictoriaLogs, or ClickHouse alongside `kube-prometheus-stack` and Grafana with sidecar discovery:
 
 ```bash
 helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
@@ -64,20 +64,20 @@ helm install nxtflow oci://ghcr.io/nertwork/charts/nxtflow \
 ### Configuration Guardrails
 
 The chart enforces fail-fast checks in `_helpers.tpl`:
-- Setting both `tags.standalone=true` and `externalLoki.url` fails immediately to prevent split-brain routing.
-- Setting `tags.standalone=false` without `externalLoki.url` fails unless `enricher.shipper.mode="file"`.
-- Enabling `mcp.enabled=true` without either bundled Loki or `externalLoki.url` fails immediately.
+- Setting both `tags.standalone=true` and `externalVictoriaLogs.url` / `externalLoki.url` / `externalClickHouse.url` fails immediately to prevent split-brain routing.
+- Setting `tags.standalone=false` without the active external backend URL fails unless `enricher.shipper.mode="file"`.
+- Enabling `mcp.enabled=true` or `ui.enabled=true` without either bundled storage or the active external backend URL fails immediately.
 
 ## 3. Collector-Only Mode (Multi-Site Edge)
 
-Deploy lightweight collectors at remote clusters or branch sites shipping into a central Loki instance:
+Deploy lightweight collectors at remote clusters or branch sites shipping into a central VictoriaLogs (or Loki/ClickHouse) instance:
 
 ```bash
 helm install nxtflow-branch oci://ghcr.io/nertwork/charts/nxtflow \
   --namespace nxtflow \
   -f examples/values-collector-only.yaml \
   --set collector.site="branch-west" \
-  --set externalLoki.url="https://loki.example.com"
+  --set externalVictoriaLogs.url="https://victorialogs.example.com"
 ```
 
 Every site registers dynamically in the Grafana `Site` dropdown via `label_values({job="nxtflow"}, site)` and appears in `nxtflow status`.

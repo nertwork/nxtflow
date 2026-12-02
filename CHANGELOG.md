@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.1] - 2026-12-01
 
+### Changed
+- **VictoriaLogs as Default Storage Backend**:
+  - Switched the default backend to **VictoriaLogs** (`NXTFLOW_BACKEND=victorialogs`, `storage.backend: "victorialogs"`) across `nxtflow-enricher`, `nxtflow` CLI, `nxtflow-mcp`, `nxtflow-ui`, Docker Compose (`victorialogs` active out of the box; `loki` moved to `--profile loki`), Helm chart (`bundled.loki.enabled: false`, `bundled.victorialogs.enabled: true`, `victoriametrics-logs-datasource` included by default, plus new `examples/values-loki.yaml`), CI workflows, and documentation.
+  - Preserved seamless backward compatibility: existing configs specifying `NXTFLOW_LOKI_URL` without `NXTFLOW_VICTORIALOGS_URL` (or `--backend loki` / `--profile loki`) continue working without modification.
+  - Added real-world VictoriaLogs vs. Grafana Loki vs. ClickHouse query latency (`76ms–185ms` vs. `300ms–2s+` interactive; `150ms–1.5s` vs. `5s–30s+` over `7d–30d`) and memory footprint (`~200–350 MiB` vs. `1–2 GiB`) benchmarks to the docs.
+
+### Added
+- **Backblaze Public CIDR Ranges (`default_cidrs.py`)**:
+  - Added `104.153.232.0/21`, `206.190.208.0/20`, and `45.11.36.0/22` alongside `149.137.0.0/16` so Backblaze B2/storage traffic resolves consistently as `backblaze`.
+
 ### Fixed
+- **Residential & Dynamic ISP PTR Preservation (`simplify_rdns`)**:
+  - Prevented residential/dynamic ISP PTR records (e.g., `*.res.spectrum.com`, `*.hsd1.*.comcast.net`, `*.fios.verizon.net`, `cpe-*`, `pool-*`, `dhcp-*`, `dyn-*`) from collapsing unrelated external peers into generic ISP domain labels (`spectrum.com`), preserving each peer's public IP address instead.
 - **Enricher NDJSON Batch Parser (`parse_goflow2_batch`)**:
   - Replace single-object `json.loads(line)` fallback with a `json.JSONDecoder.raw_decode` loop so concatenated JSON objects on one line (from concurrent `goflow2` `-transport=file` writes) are parsed cleanly instead of incrementing `nxtflow_dropped_flows_total`, while skipping blank lines and counting only genuinely malformed records.
 

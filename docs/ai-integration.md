@@ -5,9 +5,9 @@
 ## `nxtflow` CLI
 
 ### Configuration Precedence
-1. Built-in defaults (`http://localhost:3100`, `job="nxtflow"`)
+1. Built-in defaults (`backend="victorialogs"`, `http://localhost:9428`, `job="nxtflow"`; automatically selects `loki` if `NXTFLOW_LOKI_URL` is explicitly set without `NXTFLOW_VICTORIALOGS_URL`)
 2. YAML file (`~/.config/nxtflow/config.yaml` or `--config` / `NXTFLOW_CONFIG_FILE`)
-3. Environment variables (`NXTFLOW_LOKI_URL`, `NXTFLOW_JOB`, `NXTFLOW_TLS_VERIFY`, `NXTFLOW_LOKI_TOKEN`, `NXTFLOW_LOKI_USER`, `NXTFLOW_LOKI_PASSWORD`, `NXTFLOW_LOKI_TENANT_ID`, `NXTFLOW_EXCLUDED_HOSTS`)
+3. Environment variables (`NXTFLOW_BACKEND`, `NXTFLOW_VICTORIALOGS_URL`, `NXTFLOW_LOKI_URL`, `NXTFLOW_CLICKHOUSE_URL`, `NXTFLOW_JOB`, `NXTFLOW_TLS_VERIFY`, `NXTFLOW_EXCLUDED_HOSTS`, and backend auth vars)
 
 ### Subcommands & Aliases
 
@@ -54,7 +54,8 @@ Common flags work before or after any subcommand: `--range 1h`, `--site <site>`,
       "command": "nxtflow-mcp",
       "args": ["--transport", "stdio"],
       "env": {
-        "NXTFLOW_LOKI_URL": "http://localhost:3100",
+        "NXTFLOW_BACKEND": "victorialogs",
+        "NXTFLOW_VICTORIALOGS_URL": "http://localhost:9428",
         "NXTFLOW_JOB": "nxtflow",
         "NXTFLOW_TLS_VERIFY": "true"
       }

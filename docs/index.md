@@ -8,12 +8,12 @@ Welcome to **`nxtflow`** — an open-source, AI-ready NetFlow v5/v9, IPFIX, and 
 
 ## Fastest — 60s Setup (Docker Compose)
 
-Launch the full standalone stack (**GoFlow2 + `nxtflow-enricher` + Loki/VictoriaLogs/ClickHouse + Prometheus + Grafana + `nxtflow-mcp`**) in three commands:
+Launch the full standalone stack (**GoFlow2 + `nxtflow-enricher` + VictoriaLogs (default)/Loki/ClickHouse + Prometheus + Grafana + `nxtflow-mcp`**) in three commands:
 
 ```bash
 cp .env.example .env
-./scripts/up.sh --demo                     # or: --backend victorialogs / --backend clickhouse
-./scripts/verify-stack.sh                  # or: --backend victorialogs / --backend clickhouse
+./scripts/up.sh --demo                     # VictoriaLogs (default); or: --backend loki / --backend clickhouse
+./scripts/verify-stack.sh                  # or: --backend loki / --backend clickhouse
 ```
 
 Open **`http://localhost:3000/d/nxtflow-overview`** (`admin` / `nxtflow`) — datasources and the 18-panel dashboard are provisioned automatically.
@@ -55,13 +55,18 @@ Open **`http://localhost:3000/d/nxtflow-overview`** (`admin` / `nxtflow`) — da
 
 ## Why `nxtflow`?
 
-Traditional NetFlow stacks either rely on heavy proprietary appliances or explode Loki/Prometheus cardinality when storing per-flow IP pairs as stream labels. **`nxtflow`** keeps storage fast and predictable across **three supported backends**:
+Traditional NetFlow stacks either rely on heavy proprietary appliances or explode Loki/Prometheus cardinality when storing per-flow IP pairs as stream labels. **`nxtflow`** defaults to **VictoriaLogs** for high-cardinality speed and tiny RAM footprint while keeping **Grafana Loki** and **ClickHouse** natively supported:
 
-| Backend | Default Port | Query Engine | Strengths |
+### Real-World Performance & Footprint Comparison
+
+| Metric | VictoriaLogs (Default) | Grafana Loki | ClickHouse |
 |---|---|---|---|
-| **Grafana Loki** (default) | `:3100` | LogQL (`{job, site, dir}`) | Bounded-cardinality streams, zero-friction with existing Loki stacks |
-| **VictoriaLogs** | `:9428` | LogsQL | High-cardinality IPs/ports with tiny memory & disk footprint |
-| **ClickHouse** | `:8123` | SQL (`MergeTree`) | High-throughput columnar analytics & long retention |
+| **Interactive Queries (`5m–24h`)** | **76ms–185ms** | 300ms–2s+ | **10ms–60ms** |
+| **Long-Range Queries (`7d–30d`)** | **150ms–1.5s** | 5s–30s+ | **10ms–80ms** (30d+ OLAP) |
+| **Memory Footprint (RAM)** | **~200–350 MiB** | 1–2 GiB | 1–4 GiB |
+| **Architecture** | **Single binary** | Multi-component (or SingleBinary TSDB) | Columnar `MergeTree` server |
+| **Cardinality / Series Cap** | **Zero `5,000`-series cap** | `5,000`-series cap (`max_query_series: 5000`) | **Zero series cap** |
+| **Default Port / Query Engine** | `:9428` (LogsQL) | `:3100` (LogQL `{job, site, dir}`) | `:8123` (SQL `MergeTree`) |
 
 ## Feature Matrix
 

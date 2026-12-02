@@ -31,6 +31,7 @@ def test_config_precedence_and_validation(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("NXTFLOW_CONFIG_FILE", str(cfg_path))
     monkeypatch.setenv("NXTFLOW_JOB", "envjob")
     cfg = load_config(loki_url="http://override.example.com:3100")
+    assert cfg.backend == "loki"
     assert cfg.loki_url == "http://override.example.com:3100"
     assert cfg.job == "envjob"
     assert cfg.excluded_hosts == ["multicast"]
@@ -747,7 +748,17 @@ timeout_seconds: 0.01
 
     empty_yaml = tmp_path / "empty.yaml"
     empty_yaml.write_text("", encoding="utf-8")
-    assert load_config(config_file=empty_yaml).loki_url == "http://localhost:3100"
+    empty_cfg = load_config(config_file=empty_yaml)
+    assert empty_cfg.backend == "victorialogs"
+    assert empty_cfg.loki_url == "http://localhost:3100"
+
+    monkeypatch.setenv("NXTFLOW_LOKI_URL", "http://loki-compat.example.com:3100")
+    assert load_config(config_file=empty_yaml).backend == "loki"
+    monkeypatch.setenv("NXTFLOW_VICTORIALOGS_URL", "http://vl.example.com:9428")
+    assert load_config(config_file=empty_yaml).backend == "victorialogs"
+    monkeypatch.delenv("NXTFLOW_VICTORIALOGS_URL")
+    assert load_config(config_file=empty_yaml, backend="victorialogs").backend == "victorialogs"
+    monkeypatch.delenv("NXTFLOW_LOKI_URL")
 
     assert parse_excluded_hosts("") == []
     assert parse_excluded_hosts(123) == ["multicast", "link-local"]

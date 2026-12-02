@@ -38,6 +38,7 @@ def test_mcp_registers_all_10_tools_and_healthz() -> None:
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
+    assert resp.json()["backend"] == "victorialogs"
 
 
 def test_mcp_all_10_tools_and_input_bounds() -> None:
@@ -52,7 +53,7 @@ def test_mcp_all_10_tools_and_input_bounds() -> None:
     mock_client.get_search_data.return_value = (1, [{"src_host": "web-1", "dst_host": "cloudflare"}])
     mock_client.get_directory_data.return_value = {"192.168.1.10": "web-1"}
 
-    mcp = create_server(config=NxtflowConfig())
+    mcp = create_server(config=NxtflowConfig(backend="loki"))
 
     async def call_tool(name: str, args: dict) -> dict | list:
         res = await mcp.call_tool(name, args)
@@ -110,7 +111,7 @@ def test_mcp_30d_summary_and_non_dict_error() -> None:
     mock_client.get_summary_data.return_value = {"window": {"range": "30d", "rate_window": "1h"}, "total": {"bytes": 0}}
     mock_client.get_status_data.side_effect = LokiError("Unexpected non-object JSON from Loki: list")
 
-    mcp = create_server(config=NxtflowConfig())
+    mcp = create_server(config=NxtflowConfig(backend="loki"))
 
     async def call_tool(name: str, args: dict) -> dict | list:
         res = await mcp.call_tool(name, args)
