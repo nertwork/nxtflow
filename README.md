@@ -21,6 +21,9 @@
 
 ### Interactive Web UI (`nxtflow-ui`)
 
+- **Dynamic Host Exclusion (`?exclude=<host>`):** Click any `⊘` **Hide** button on a host or talker row to filter noisy hosts out of Overview KPIs, Sankey diagrams, and Flow Explorer, with an **Exclude** chip bar to restore individual hosts or clear all.
+- **Light / Dark Theme Toggle (`☀️` / `🌙`):** Switch between dark and light themes from the top bar (persisted in `localStorage`).
+
 <p align="center">
   <img src="assets/screenshots/nxtflow-ui-overview.png" alt="nxtflow-ui Overview Dashboard (Dark Mode)" width="100%" />
 </p>
