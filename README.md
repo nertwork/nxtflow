@@ -19,6 +19,27 @@
 
 ## Dashboard Preview
 
+### Interactive Web UI (`nxtflow-ui`)
+
+<p align="center">
+  <img src="assets/screenshots/nxtflow-ui-overview.png" alt="nxtflow-ui Overview Dashboard (Dark Mode)" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/nxtflow-ui-host-drawer.png" alt="nxtflow-ui Host Deep-Dive Drawer with 3-Tier Host Sankey and 5-Tuple Sessions" width="100%" />
+</p>
+
+<details>
+<summary>View nxtflow-ui Light Mode screenshot</summary>
+
+<p align="center">
+  <img src="assets/screenshots/nxtflow-ui-light.png" alt="nxtflow-ui Overview Dashboard (Light Mode)" width="100%" />
+</p>
+
+</details>
+
+### Grafana Dashboard
+
 <p align="center">
   <img src="assets/screenshots/grafana-overview.png" alt="nxtflow Grafana Overview Dashboard" width="100%" />
 </p>

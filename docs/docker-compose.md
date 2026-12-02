@@ -66,6 +66,24 @@ docker compose exec nxtflow-mcp nxtflow top-talkers 10 --range 15m
 
 ---
 
+## Interactive Web UI (`nxtflow-ui`) Screenshots
+
+Start the optional web explorer with `docker compose --profile ui up -d nxtflow-ui` and open **`http://localhost:8082`**:
+
+### Overview, Sankey & Top Talkers (Dark Mode)
+
+![nxtflow-ui Overview (Dark Mode)](assets/screenshots/nxtflow-ui-overview.png)
+
+### Host Deep-Dive Drawer (Observed IPs, Host Sankey & 5-Tuple Sessions)
+
+![nxtflow-ui Host Deep-Dive Drawer](assets/screenshots/nxtflow-ui-host-drawer.png)
+
+### Light Mode Theme
+
+![nxtflow-ui Overview (Light Mode)](assets/screenshots/nxtflow-ui-light.png)
+
+---
+
 ## Live Grafana Dashboard Screenshots
 
 Out of the box, Grafana provisions the **Loki** and **Prometheus** datasources alongside the **18-panel NxtFlow Overview** dashboard (including the `volkovlabs-echarts-panel` Sankey topology view):

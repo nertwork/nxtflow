@@ -22,6 +22,16 @@ Open **`http://localhost:3000/d/nxtflow-overview`** (`admin` / `nxtflow`) — da
 
 ---
 
+## Interactive Web UI (`nxtflow-ui`)
+
+![nxtflow-ui Overview (Dark Mode)](assets/screenshots/nxtflow-ui-overview.png)
+
+![nxtflow-ui Host Deep-Dive Drawer](assets/screenshots/nxtflow-ui-host-drawer.png)
+
+![nxtflow-ui Overview (Light Mode)](assets/screenshots/nxtflow-ui-light.png)
+
+---
+
 ## Live Grafana Dashboard
 
 ![nxtflow Grafana Overview](assets/screenshots/grafana-overview.png)
