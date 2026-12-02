@@ -5,6 +5,18 @@ All notable changes to `nxtflow` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-02
+
+### Changed
+- **Container Security & LTS Updates**:
+  - Updated bundled container images in `docker-compose.yml`, `charts/nxtflow/values.yaml`, and documentation: `grafana/grafana:13.3.2`, `grafana/loki:3.7.11`, `busybox:1.38`, and ClickHouse LTS `clickhouse/clickhouse-server:26.8-alpine`.
+- **Grouped Dependabot Configuration (`.github/dependabot.yml`)**:
+  - Grouped weekly Dependabot updates across `github-actions`, `python-dependencies`, `docker-base-images`, and `docker-compose-images` (while ignoring semver-major jumps on `clickhouse/clickhouse-server` and `mcp`).
+
+### Added
+- **Compose ↔ Helm Image Parity Test (`tests/test_compose.py`)**:
+  - Added `test_compose_and_helm_backend_image_parity` to verify `victorialogs` and `clickhouse` default image tags remain aligned between `docker-compose.yml` and `charts/nxtflow/values.yaml`.
+
 ## [0.2.2] - 2026-12-01
 
 ### Changed
