@@ -452,3 +452,137 @@ def test_victorialogs_hardening_regressions(monkeypatch: pytest.MonkeyPatch) -> 
         client = VictoriaLogsClient(NxtflowConfig(backend="victorialogs", victorialogs_url=srv.url))
         client.get_top_ports_data(n=5)
         assert any("dst_port:>0 dst_port:<10000" in q for q in srv.queries)
+
+
+def test_victorialogs_dynamic_exclude_hosts_and_share_recalculation() -> None:
+    import re
+
+    flows = [
+        {
+            "_time": "2026-01-01T00:00:00.000000000Z",
+            "job": "nxtflow",
+            "site": "edge-a",
+            "dir": "up",
+            "bytes": "800",
+            "packets": "8",
+            "src_addr": "192.168.1.20",
+            "dst_addr": "149.137.136.9",
+            "src_host": "pxbu01",
+            "dst_host": "backblaze",
+            "proto": "TCP",
+            "src_port": "51000",
+            "dst_port": "443",
+        },
+        {
+            "_time": "2026-01-01T00:00:01.000000000Z",
+            "job": "nxtflow",
+            "site": "edge-a",
+            "dir": "up",
+            "bytes": "150",
+            "packets": "2",
+            "src_addr": "192.168.1.10",
+            "dst_addr": "1.1.1.1",
+            "src_host": "web-1",
+            "dst_host": "cloudflare",
+            "proto": "TCP",
+            "src_port": "51001",
+            "dst_port": "443",
+        },
+        {
+            "_time": "2026-01-01T00:00:02.000000000Z",
+            "job": "nxtflow",
+            "site": "edge-a",
+            "dir": "up",
+            "bytes": "50",
+            "packets": "1",
+            "src_addr": "192.168.1.30",
+            "dst_addr": "140.82.112.3",
+            "src_host": "laptop",
+            "dst_host": "github",
+            "proto": "TCP",
+            "src_port": "51002",
+            "dst_port": "22",
+        },
+    ]
+    queries: list[str] = []
+
+    def _active_flows(q: str) -> list[dict[str, str]]:
+        excluded = set(re.findall(r'(?:NOT |-)src_host:="([^"]+)"', q))
+        excluded |= set(re.findall(r'(?:NOT |-)dst_host:="([^"]+)"', q))
+        return [f for f in flows if f["src_host"] not in excluded and f["dst_host"] not in excluded]
+
+    class DynamicVLHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            q = urllib.parse.parse_qs(raw).get("query", [""])[0]
+            queries.append(q)
+            active = _active_flows(q)
+
+            if parsed.path == "/select/logsql/stats_query":
+                if "stats by (src_host, dst_host)" in q:
+                    res = [
+                        {"metric": {"src_host": f["src_host"], "dst_host": f["dst_host"]}, "value": [1, f["bytes"]]}
+                        for f in active
+                    ]
+                elif "stats by (src_host)" in q:
+                    res = [{"metric": {"src_host": f["src_host"]}, "value": [1, f["bytes"]]} for f in active]
+                elif "stats by (dst_host)" in q:
+                    res = [{"metric": {"dst_host": f["dst_host"]}, "value": [1, f["bytes"]]} for f in active]
+                elif "stats by (dst_port)" in q:
+                    by_port: dict[str, int] = {}
+                    for f in active:
+                        by_port[f["dst_port"]] = by_port.get(f["dst_port"], 0) + int(f["bytes"])
+                    res = [{"metric": {"dst_port": k}, "value": [1, str(v)]} for k, v in by_port.items()]
+                else:
+                    total_bytes = sum(int(f["bytes"]) for f in active)
+                    res = [{"metric": {}, "value": [1, str(total_bytes)]}]
+                body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": res}}).encode("utf-8")
+            else:
+                body = ("\n".join(json.dumps(f) for f in active) + "\n").encode("utf-8")
+
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), DynamicVLHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        client = VictoriaLogsClient(
+            NxtflowConfig(backend="victorialogs", victorialogs_url=f"http://127.0.0.1:{srv.server_address[1]}")
+        )
+
+        baseline = client.get_top_data("src_host")
+        assert [r["name"] for r in baseline] == ["pxbu01", "web-1", "laptop"]
+        assert baseline[0]["share_pct"] == 80.0
+
+        filtered_src = client.get_top_data("src_host", exclude_hosts=["backblaze"])
+        assert [r["name"] for r in filtered_src] == ["web-1", "laptop"]
+        assert [r["share_pct"] for r in filtered_src] == [75.0, 25.0]
+        assert 'NOT src_host:="backblaze" NOT dst_host:="backblaze"' in queries[-2]
+        assert 'NOT src_host:="backblaze" NOT dst_host:="backblaze"' in queries[-1]
+
+        filtered_conns = client.get_top_connections_data(exclude_hosts=["backblaze"])
+        assert [(r["src"], r["dst"]) for r in filtered_conns] == [("web-1", "cloudflare"), ("laptop", "github")]
+        assert [r["share_pct"] for r in filtered_conns] == [75.0, 25.0]
+
+        filtered_ports = client.get_top_ports_data(exclude_hosts=["backblaze"])
+        assert [r["port"] for r in filtered_ports] == ["443", "22"]
+        assert [r["share_pct"] for r in filtered_ports] == [75.0, 25.0]
+        assert '-src_host:="backblaze" -dst_host:="backblaze"' in queries[-1]
+
+        total, rows = client.get_search_data("", exclude_hosts=["backblaze", "fastly"])
+        assert total == 2
+        assert all(r["dst_host"] != "backblaze" for r in rows)
+        assert '-src_host:="backblaze" -dst_host:="backblaze"' in queries[-1]
+        assert '-src_host:="fastly" -dst_host:="fastly"' in queries[-1]
+    finally:
+        srv.shutdown()
+        srv.server_close()

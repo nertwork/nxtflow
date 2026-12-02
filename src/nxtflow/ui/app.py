@@ -29,6 +29,7 @@ FAVICON_SVG_PATH = STATIC_DIR / "favicon.svg"
 FAVICON_PNG_PATH = STATIC_DIR / "favicon.png"
 DEFAULT_UI_HOST = "127.0.0.1"
 DEFAULT_UI_PORT = 8080
+MAX_EXCLUDE_HOSTS = 20
 
 
 class _ApiNoStoreMiddleware:
@@ -99,6 +100,28 @@ def _parse_limit_param(request: Request, default: int, max_val: int = 100) -> in
     if raw is None or not raw.strip():
         return default
     return clamp_limit(raw.strip(), min_val=1, max_val=max_val)
+
+
+def _parse_exclude_param(request: Request, max_hosts: int = MAX_EXCLUDE_HOSTS) -> list[str] | None:
+    raw_values = request.query_params.getlist("exclude")
+    if not raw_values:
+        return None
+    hosts: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_values:
+        _reject_control_chars(raw, "exclude")
+        for part in raw.split(","):
+            cleaned = part.strip()
+            if not cleaned:
+                continue
+            if len(cleaned) > 253:
+                raise ValueError("Invalid exclude host: exceeds maximum length of 253 characters")
+            if cleaned not in seen:
+                seen.add(cleaned)
+                hosts.append(cleaned)
+                if len(hosts) > max_hosts:
+                    raise ValueError(f"Too many excluded hosts: maximum {max_hosts} allowed")
+    return hosts or None
 
 
 def create_app(config: NxtflowConfig | None = None) -> Starlette:
@@ -175,9 +198,11 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
             site_val = _parse_site_param(request)
             dir_val = _parse_dir_param(request)
             limit = _parse_limit_param(request, default=15, max_val=100)
+            exclude_hosts = _parse_exclude_param(request)
+            extra = {"exclude_hosts": exclude_hosts} if exclude_hosts else {}
             return await _run_backend(
                 lambda c: c.get_top_data(
-                    "src_host", n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val
+                    "src_host", n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val, **extra
                 )
             )
 
@@ -189,9 +214,11 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
             site_val = _parse_site_param(request)
             dir_val = _parse_dir_param(request)
             limit = _parse_limit_param(request, default=15, max_val=100)
+            exclude_hosts = _parse_exclude_param(request)
+            extra = {"exclude_hosts": exclude_hosts} if exclude_hosts else {}
             return await _run_backend(
                 lambda c: c.get_top_data(
-                    "dst_host", n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val
+                    "dst_host", n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val, **extra
                 )
             )
 
@@ -203,9 +230,11 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
             site_val = _parse_site_param(request)
             dir_val = _parse_dir_param(request)
             limit = _parse_limit_param(request, default=25, max_val=100)
+            exclude_hosts = _parse_exclude_param(request)
+            extra = {"exclude_hosts": exclude_hosts} if exclude_hosts else {}
             return await _run_backend(
                 lambda c: c.get_top_connections_data(
-                    n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val
+                    n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val, **extra
                 )
             )
 
@@ -217,9 +246,11 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
             site_val = _parse_site_param(request)
             dir_val = _parse_dir_param(request)
             limit = _parse_limit_param(request, default=15, max_val=100)
+            exclude_hosts = _parse_exclude_param(request)
+            extra = {"exclude_hosts": exclude_hosts} if exclude_hosts else {}
             return await _run_backend(
                 lambda c: c.get_top_ports_data(
-                    n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val
+                    n=limit, range_str=range_str, dir_val=dir_val, site_val=site_val, **extra
                 )
             )
 
@@ -269,6 +300,8 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
             range_str = _parse_range_param(request, default="15m")
             site_val = _parse_site_param(request)
             limit = _parse_limit_param(request, default=50, max_val=200)
+            exclude_hosts = _parse_exclude_param(request)
+            extra = {"exclude_hosts": exclude_hosts} if exclude_hosts else {}
             total, rows = await _run_backend(
                 lambda c: c.get_search_data(
                     term=term,
@@ -277,6 +310,7 @@ def create_app(config: NxtflowConfig | None = None) -> Starlette:
                     site_val=site_val,
                     dir_val=dir_val,
                     peer_term=peer_term,
+                    **extra,
                 )
             )
             return {

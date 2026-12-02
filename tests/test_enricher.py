@@ -2015,3 +2015,164 @@ def test_file_tailer_partial_jsonl_lines_and_excluded_flows_no_drops(tmp_path: P
         assert "nxtflow_dropped_flows_total 0.0" in pipeline.metrics.render().decode("utf-8")
     finally:
         pipeline.stop()
+
+
+def test_file_tailer_batches_in_before_out_in_single_poll_for_nat_correlation(tmp_path: Path) -> None:
+    raw_file = tmp_path / "raw.jsonl"
+    pos_file = tmp_path / "pos.json"
+    out_file = tmp_path / "out.jsonl"
+
+    raw_file.write_text(
+        json.dumps(
+            {
+                "src_addr": "149.137.136.9",
+                "dst_addr": "47.154.50.48",
+                "src_port": 443,
+                "dst_port": 53698,
+                "proto": 6,
+                "bytes": 11291,
+                "packets": 12,
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "src_addr": "172.28.255.8",
+                "dst_addr": "149.137.136.9",
+                "src_port": 53698,
+                "dst_port": 443,
+                "proto": 6,
+                "bytes": 1024,
+                "packets": 6,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = EnricherConfig(
+        http_enabled=False,
+        metrics_listen_addr="127.0.0.1:0",
+        rdns_enabled=False,
+        file_enabled=True,
+        file_path=str(raw_file),
+        file_poll_interval=0.02,
+        file_position_file=str(pos_file),
+        local_cidrs=["172.28.0.0/16"],
+        wan_ips=["47.154.50.48"],
+        static_hosts={
+            "172.28.255.8": "pxbu01",
+            "47.154.50.48": "wan-frontier",
+            "149.137.136.9": "backblaze",
+        },
+        shipper_mode="file",
+        shipper_file_path=str(out_file),
+        batch_max_entries=10,
+        batch_max_wait_seconds=0.02,
+    )
+    pipeline = EnricherPipeline(cfg)
+    pipeline.start()
+    try:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if out_file.is_file() and len(out_file.read_text(encoding="utf-8").splitlines()) >= 2:
+                break
+            time.sleep(0.02)
+
+        assert out_file.is_file()
+        shipped = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(shipped) == 2
+
+        inbound = shipped[0]
+        assert inbound["src_addr"] == "149.137.136.9"
+        assert inbound["dst_addr"] == "172.28.255.8"
+        assert inbound["dst_host"] == "pxbu01"
+        assert inbound["nat_dst"] == "wan-frontier"
+        assert inbound["dir"] == "down"
+
+        outbound = shipped[1]
+        assert outbound["src_addr"] == "172.28.255.8"
+        assert outbound["dir"] == "up"
+        assert "nat_dst" not in outbound
+        assert "nxtflow_nat_correlated_flows_total 1.0" in pipeline.metrics.render().decode("utf-8")
+    finally:
+        pipeline.stop()
+
+
+def test_shipper_flush_recorrelates_buffered_inbound_wan_flow_after_delayed_outbound(tmp_path: Path) -> None:
+    out_file = tmp_path / "delayed-nat-out.jsonl"
+    cfg = EnricherConfig(
+        http_enabled=False,
+        metrics_listen_addr="127.0.0.1:0",
+        rdns_enabled=False,
+        local_cidrs=["172.28.0.0/16"],
+        wan_ips=["47.154.50.48"],
+        static_hosts={
+            "172.28.255.8": "pxbu01",
+            "47.154.50.48": "wan-frontier",
+            "149.137.137.254": "backblaze",
+        },
+        shipper_mode="file",
+        shipper_file_path=str(out_file),
+        batch_max_entries=100,
+        batch_max_wait_seconds=1.0,
+    )
+    pipeline = EnricherPipeline(cfg)
+    try:
+        # Poll cycle 1: inbound WAN flow arrives BEFORE outbound flow -> initially unmatched
+        acc1, err1 = pipeline.ingest_records(
+            [
+                {
+                    "src_addr": "149.137.137.254",
+                    "dst_addr": "47.154.50.48",
+                    "src_port": 443,
+                    "dst_port": 58460,
+                    "proto": 6,
+                    "bytes": 141336030,
+                    "packets": 95000,
+                }
+            ]
+        )
+        assert (acc1, err1) == (1, 0)
+        assert "nxtflow_nat_correlated_flows_total 0.0" in pipeline.metrics.render().decode("utf-8")
+
+        # Poll cycle 2 (separate ingest_records call): matching outbound arrives while IN is buffered
+        acc2, err2 = pipeline.ingest_records(
+            [
+                {
+                    "src_addr": "172.28.255.8",
+                    "dst_addr": "149.137.137.254",
+                    "src_port": 58460,
+                    "dst_port": 443,
+                    "proto": 6,
+                    "bytes": 4096,
+                    "packets": 64,
+                }
+            ]
+        )
+        assert (acc2, err2) == (1, 0)
+
+        # Shipping flushes buffer and re-correlates buffered IN before serializing/writing
+        pipeline.shipper.flush()
+
+        shipped = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(shipped) == 2
+
+        inbound = shipped[0]
+        assert inbound["src_addr"] == "149.137.137.254"
+        assert inbound["dst_addr"] == "172.28.255.8"
+        assert inbound["dst_host"] == "pxbu01"
+        assert inbound["nat_dst"] == "wan-frontier"
+        assert inbound["dir"] == "down"
+
+        outbound = shipped[1]
+        assert outbound["src_addr"] == "172.28.255.8"
+        assert outbound["dir"] == "up"
+        assert "nat_dst" not in outbound
+        assert "nxtflow_nat_correlated_flows_total 1.0" in pipeline.metrics.render().decode("utf-8")
+
+        # Idempotent / guard checks on recorrelate_record
+        assert pipeline.recorrelate_record(inbound) is False
+        assert pipeline.recorrelate_record(outbound) is False
+    finally:
+        pipeline.stop()

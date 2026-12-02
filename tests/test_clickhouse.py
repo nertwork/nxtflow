@@ -578,3 +578,139 @@ def test_clickhouse_hardening_regressions(
             assert srv.inserted_rows[-1]["packets"] == u64_max
         finally:
             pipeline.stop()
+
+
+def test_clickhouse_dynamic_exclude_hosts_and_share_recalculation() -> None:
+    import ast
+
+    flows = [
+        {
+            "ts": "2026-01-01 00:00:00.000",
+            "job": "nxtflow",
+            "site": "edge-a",
+            "dir": "up",
+            "bytes": "800",
+            "packets": "8",
+            "src_addr": "192.168.1.20",
+            "dst_addr": "149.137.136.9",
+            "src_host": "pxbu01",
+            "dst_host": "backblaze",
+            "proto": "TCP",
+            "src_port": 51000,
+            "dst_port": 443,
+        },
+        {
+            "ts": "2026-01-01 00:00:01.000",
+            "job": "nxtflow",
+            "site": "edge-a",
+            "dir": "up",
+            "bytes": "150",
+            "packets": "2",
+            "src_addr": "192.168.1.10",
+            "dst_addr": "1.1.1.1",
+            "src_host": "web-1",
+            "dst_host": "cloudflare",
+            "proto": "TCP",
+            "src_port": 51001,
+            "dst_port": 443,
+        },
+        {
+            "ts": "2026-01-01 00:00:02.000",
+            "job": "nxtflow",
+            "site": "edge-a",
+            "dir": "up",
+            "bytes": "50",
+            "packets": "1",
+            "src_addr": "192.168.1.30",
+            "dst_addr": "140.82.112.3",
+            "src_host": "laptop",
+            "dst_host": "github",
+            "proto": "TCP",
+            "src_port": 51002,
+            "dst_port": 22,
+        },
+    ]
+    sql_seen: list[str] = []
+    params_seen: list[dict[str, list[str]]] = []
+
+    class DynamicCHHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            length = int(self.headers.get("Content-Length", "0"))
+            sql = self.rfile.read(length).decode("utf-8")
+            sql_seen.append(sql)
+            params_seen.append(qs)
+
+            excluded: set[str] = set()
+            if "param_exclude" in qs:
+                excluded = set(ast.literal_eval(qs["param_exclude"][0]))
+            active = [f for f in flows if f["src_host"] not in excluded and f["dst_host"] not in excluded]
+
+            if "SELECT src_host AS name" in sql:
+                data = [{"name": f["src_host"], "total_bytes": f["bytes"]} for f in active]
+            elif "SELECT dst_host AS name" in sql:
+                data = [{"name": f["dst_host"], "total_bytes": f["bytes"]} for f in active]
+            elif "SELECT src_host, dst_host, sum(bytes)" in sql:
+                data = [
+                    {"src_host": f["src_host"], "dst_host": f["dst_host"], "total_bytes": f["bytes"]} for f in active
+                ]
+            elif "SELECT dst_port, sum(bytes)" in sql:
+                by_port: dict[int, int] = {}
+                for f in active:
+                    p = int(f["dst_port"])
+                    by_port[p] = by_port.get(p, 0) + int(f["bytes"])
+                data = [{"dst_port": k, "total_bytes": str(v)} for k, v in by_port.items()]
+            elif "SELECT sum(bytes) AS total_bytes" in sql:
+                data = [{"total_bytes": str(sum(int(f["bytes"]) for f in active))}]
+            else:
+                data = active
+
+            body = json.dumps({"data": data, "rows": len(data)}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), DynamicCHHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        client = ClickHouseClient(
+            NxtflowConfig(backend="clickhouse", clickhouse_url=f"http://127.0.0.1:{srv.server_address[1]}")
+        )
+
+        baseline = client.get_top_data("src_host")
+        assert [r["name"] for r in baseline] == ["pxbu01", "web-1", "laptop"]
+        assert baseline[0]["share_pct"] == 80.0
+
+        filtered_src = client.get_top_data("src_host", exclude_hosts=["backblaze", "fastly"])
+        assert [r["name"] for r in filtered_src] == ["web-1", "laptop"]
+        assert [r["share_pct"] for r in filtered_src] == [75.0, 25.0]
+        assert "src_host NOT IN {exclude:Array(String)} AND dst_host NOT IN {exclude:Array(String)}" in sql_seen[-2]
+        assert "src_host NOT IN {exclude:Array(String)} AND dst_host NOT IN {exclude:Array(String)}" in sql_seen[-1]
+        assert params_seen[-1]["param_exclude"] == ["['multicast','link-local','backblaze','fastly']"]
+
+        filtered_conns = client.get_top_connections_data(exclude_hosts=["backblaze"])
+        assert [(r["src"], r["dst"]) for r in filtered_conns] == [("web-1", "cloudflare"), ("laptop", "github")]
+        assert [r["share_pct"] for r in filtered_conns] == [75.0, 25.0]
+
+        filtered_ports = client.get_top_ports_data(exclude_hosts=["backblaze"])
+        assert [r["port"] for r in filtered_ports] == ["443", "22"]
+        assert [r["share_pct"] for r in filtered_ports] == [75.0, 25.0]
+        assert "src_host NOT IN {exclude:Array(String)} AND dst_host NOT IN {exclude:Array(String)}" in sql_seen[-1]
+
+        inj_host = "backblaze'; DROP TABLE flows; --"
+        total, rows = client.get_search_data("", exclude_hosts=["backblaze", inj_host])
+        assert total == 2
+        assert all(r["dst_host"] != "backblaze" for r in rows)
+        assert "DROP TABLE" not in sql_seen[-1]
+        assert "src_host NOT IN {exclude:Array(String)} AND dst_host NOT IN {exclude:Array(String)}" in sql_seen[-1]
+        assert inj_host in ast.literal_eval(params_seen[-1]["param_exclude"][0])
+    finally:
+        srv.shutdown()
+        srv.server_close()

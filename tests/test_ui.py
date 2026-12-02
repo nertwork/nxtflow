@@ -309,3 +309,93 @@ def test_ui_parse_args_and_env_overrides(monkeypatch) -> None:
         with pytest.raises(SystemExit) as exc_info:
             parse_args(["--port", bad_cli_port])
         assert exc_info.value.code == 2
+
+
+def test_ui_exclude_param_validation_forwarding_and_theme_controls() -> None:
+    mock_client = _make_mock_client()
+    app = create_app(NxtflowConfig(backend="loki"))
+    http = TestClient(app)
+
+    html = http.get("/").text
+    assert ".innerHTML" not in html
+    for marker in (
+        "exclude-chips",
+        "exclude-form",
+        "exclude-input",
+        "drawer-exclude-btn",
+        "theme-toggle",
+        ':root[data-theme="light"]',
+    ):
+        assert marker in html
+
+    with patch("nxtflow.ui.app.create_backend_client", return_value=mock_client):
+        r_src = http.get("/api/top-sources?range=15m&exclude=backblaze,%20fastly,%20backblaze")
+        assert r_src.status_code == 200
+        mock_client.get_top_data.assert_called_with(
+            "src_host",
+            n=15,
+            range_str="15m",
+            dir_val=None,
+            site_val=None,
+            exclude_hosts=["backblaze", "fastly"],
+        )
+
+        r_dst = http.get("/api/top-destinations?range=15m&exclude=backblaze&exclude=fastly")
+        assert r_dst.status_code == 200
+        mock_client.get_top_data.assert_called_with(
+            "dst_host",
+            n=15,
+            range_str="15m",
+            dir_val=None,
+            site_val=None,
+            exclude_hosts=["backblaze", "fastly"],
+        )
+
+        r_conn = http.get("/api/top-connections?range=15m&exclude=backblaze")
+        assert r_conn.status_code == 200
+        mock_client.get_top_connections_data.assert_called_with(
+            n=25,
+            range_str="15m",
+            dir_val=None,
+            site_val=None,
+            exclude_hosts=["backblaze"],
+        )
+
+        r_ports = http.get("/api/top-ports?range=15m&exclude=backblaze,fastly")
+        assert r_ports.status_code == 200
+        mock_client.get_top_ports_data.assert_called_with(
+            n=15,
+            range_str="15m",
+            dir_val=None,
+            site_val=None,
+            exclude_hosts=["backblaze", "fastly"],
+        )
+
+        r_search = http.get("/api/search?q=443&range=15m&exclude=backblaze")
+        assert r_search.status_code == 200
+        mock_client.get_search_data.assert_called_with(
+            term="443",
+            range_str="15m",
+            n=50,
+            site_val=None,
+            dir_val=None,
+            peer_term=None,
+            exclude_hosts=["backblaze"],
+        )
+
+        r_empty = http.get("/api/top-sources?range=15m&exclude=%20,%20")
+        assert r_empty.status_code == 200
+        mock_client.get_top_data.assert_called_with(
+            "src_host", n=15, range_str="15m", dir_val=None, site_val=None
+        )
+
+        too_many = ",".join(f"host-{i}" for i in range(21))
+        for bad_url in (
+            "/api/top-sources?exclude=backblaze%0a",
+            f"/api/top-destinations?exclude={too_many}",
+            f"/api/search?exclude={'a' * 254}",
+        ):
+            bad_resp = http.get(bad_url)
+            assert bad_resp.status_code == 400
+            assert bad_resp.headers.get("cache-control") == "no-store"
+            assert "error" in bad_resp.json()

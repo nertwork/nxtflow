@@ -924,3 +924,112 @@ def test_loki_log_queries_omit_json_and_support_search_and_ips(
     assert nat_sessions[0]["src_addr"] == "149.137.136.9"
     assert nat_sessions[0]["dst_addr"] == "172.28.255.8"
     assert nat_sessions[0]["nat_dst"] == "wan-frontier"
+
+
+def test_loki_dynamic_exclude_hosts_and_share_recalculation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nxtflow.backends import filter_excluded_flows, merge_excluded_hosts
+    from nxtflow.config import NxtflowConfig
+
+    assert merge_excluded_hosts(["multicast", "link-local"], ["backblaze", "multicast", " fastly ", ""]) == [
+        "multicast",
+        "link-local",
+        "backblaze",
+        "fastly",
+    ]
+    assert filter_excluded_flows(
+        [
+            {"src_host": "pxbu01", "dst_host": "backblaze", "bytes": 800},
+            {"src_host": "web-1", "dst_host": "cloudflare", "bytes": 150},
+        ],
+        ["backblaze"],
+    ) == [{"src_host": "web-1", "dst_host": "cloudflare", "bytes": 150}]
+
+    flows = [
+        {"src_host": "pxbu01", "dst_host": "backblaze", "dst_port": 443, "bytes": 800, "site": "edge-a", "dir": "up"},
+        {"src_host": "web-1", "dst_host": "cloudflare", "dst_port": 443, "bytes": 150, "site": "edge-a", "dir": "up"},
+        {"src_host": "laptop", "dst_host": "github", "dst_port": 22, "bytes": 50, "site": "edge-a", "dir": "up"},
+    ]
+    recorded_queries: list[str] = []
+
+    def _active_flows(q: str) -> list[dict[str, object]]:
+        import re
+
+        excluded = set(re.findall(r'(?:src|dst)_host != `([^`]+)`', q))
+        return [f for f in flows if f["src_host"] not in excluded and f["dst_host"] not in excluded]
+
+    class DynamicLokiHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            q = qs.get("query", [""])[0]
+            recorded_queries.append(q)
+            active = _active_flows(q)
+
+            if parsed.path == "/loki/api/v1/query":
+                if "sum by (src_host, dst_host)" in q:
+                    res = [
+                        {"metric": {"src_host": f["src_host"], "dst_host": f["dst_host"]}, "value": [1, str(int(f["bytes"]) * 8)]}
+                        for f in active
+                    ]
+                elif "sum by (src_host)" in q:
+                    res = [{"metric": {"src_host": f["src_host"]}, "value": [1, str(int(f["bytes"]) * 8)]} for f in active]
+                elif "sum by (dst_host)" in q:
+                    res = [{"metric": {"dst_host": f["dst_host"]}, "value": [1, str(int(f["bytes"]) * 8)]} for f in active]
+                elif "sum by (dst_port)" in q:
+                    by_port: dict[str, int] = {}
+                    for f in active:
+                        p = str(f["dst_port"])
+                        by_port[p] = by_port.get(p, 0) + int(f["bytes"]) * 8
+                    res = [{"metric": {"dst_port": k}, "value": [1, str(v)]} for k, v in by_port.items()]
+                else:
+                    total_bits = sum(int(f["bytes"]) * 8 for f in active)
+                    res = [{"metric": {}, "value": [1, str(total_bits)]}]
+                payload = {"status": "success", "data": {"result": res}}
+            else:
+                values = [["1700000000000000000", json.dumps(f)] for f in flows]
+                payload = {"status": "success", "data": {"result": [{"stream": {"site": "edge-a"}, "values": values}]}}
+
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), DynamicLokiHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        client = LokiClient(NxtflowConfig(loki_url=f"http://127.0.0.1:{srv.server_address[1]}"))
+
+        baseline = client.get_top_data("src_host")
+        assert [r["name"] for r in baseline] == ["pxbu01", "web-1", "laptop"]
+        assert baseline[0]["share_pct"] == 80.0
+
+        filtered_src = client.get_top_data("src_host", exclude_hosts=["backblaze", "multicast"])
+        assert [r["name"] for r in filtered_src] == ["web-1", "laptop"]
+        assert [r["share_pct"] for r in filtered_src] == [75.0, 25.0]
+        assert "src_host != `backblaze`" in recorded_queries[-2]
+        assert "dst_host != `backblaze`" in recorded_queries[-1]
+
+        filtered_conns = client.get_top_connections_data(exclude_hosts=["backblaze"])
+        assert [(r["src"], r["dst"]) for r in filtered_conns] == [("web-1", "cloudflare"), ("laptop", "github")]
+        assert [r["share_pct"] for r in filtered_conns] == [75.0, 25.0]
+
+        filtered_ports = client.get_top_ports_data(exclude_hosts=["backblaze"])
+        assert [r["port"] for r in filtered_ports] == ["443", "22"]
+        assert [r["share_pct"] for r in filtered_ports] == [75.0, 25.0]
+        assert "src_host != `backblaze`" in recorded_queries[-1]
+        assert "dst_host != `backblaze`" in recorded_queries[-1]
+
+        total, rows = client.get_search_data("", exclude_hosts=["backblaze"])
+        assert total == 2
+        assert all(r["dst_host"] != "backblaze" and r["src_host"] != "backblaze" for r in rows)
+        assert "| json" not in recorded_queries[-1]
+        assert '!~ `"(?:src|dst)_host"\\s*:\\s*"backblaze"`' in recorded_queries[-1]
+    finally:
+        srv.shutdown()
+        srv.server_close()

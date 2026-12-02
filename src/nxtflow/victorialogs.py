@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from typing import Any
 
 from nxtflow.backends import (
@@ -19,6 +20,8 @@ from nxtflow.backends import (
     build_ssl_context,
     extract_matrix_series,
     extract_metric_results,
+    filter_excluded_flows,
+    merge_excluded_hosts,
     percentile_95,
     rate_window_and_step,
 )
@@ -228,6 +231,15 @@ class VictoriaLogsClient:
                 clauses.append(f'NOT {field}:="{safe}"')
         return " ".join(clauses)
 
+    def _excluded_pair_filters(self, excluded: Sequence[str], *, use_dash: bool = False) -> str:
+        prefix = "-" if use_dash else "NOT "
+        clauses: list[str] = []
+        for host in excluded:
+            safe = escape_logsql_string(host)
+            if safe:
+                clauses.append(f'{prefix}src_host:="{safe}" {prefix}dst_host:="{safe}"')
+        return " ".join(clauses)
+
     def _host_match_filter(self, name: str) -> str:
         safe = sanitize_logsql_regex(name)
         return (
@@ -244,8 +256,16 @@ class VictoriaLogsClient:
             f'OR dst_port:~"{safe}" OR _msg:~"(?i){safe}")'
         )
 
-    def _total_bits(self, base_sel: str, range_str: str = "5m", time_ts: int | None = None) -> float:
-        expr = f"_time:{range_str} {base_sel} | stats sum(bytes) as total_bytes"
+    def _total_bits(
+        self,
+        base_sel: str,
+        range_str: str = "5m",
+        time_ts: int | None = None,
+        excluded: Sequence[str] | None = None,
+    ) -> float:
+        pair_filters = self._excluded_pair_filters(excluded or ())
+        full_sel = f"{base_sel} {pair_filters}".strip()
+        expr = f"_time:{range_str} {full_sel} | stats sum(bytes) as total_bytes"
         res = extract_metric_results(self.stats_query(expr, time_ts=time_ts))
         return res[0]["value"] * 8.0 if res else 0.0
 
@@ -361,13 +381,16 @@ class VictoriaLogsClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         if field not in ("src_host", "dst_host"):
             raise ValueError(f"Unsupported top field {field!r}")
         range_str = validate_range(range_str)
         n = max(1, int(n))
         base_sel = self._base_filter(dir_val, site_val)
-        excl = self._excluded_host_filters(field)
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded)
+        excl = f'{field}:!="" {pair_filters}'.strip()
         end_ts = int(time.time())
         expr = (
             f"_time:{range_str} {base_sel} {excl} "
@@ -375,7 +398,7 @@ class VictoriaLogsClient:
             f"| sort by (total_bytes desc) | limit {n}"
         )
         results = extract_metric_results(self.stats_query(expr, time_ts=end_ts))[:n]
-        total_bits = self._total_bits(base_sel, range_str, time_ts=end_ts) or sum(
+        total_bits = self._total_bits(base_sel, range_str, time_ts=end_ts, excluded=excluded) or sum(
             r["value"] * 8.0 for r in results
         )
         return [
@@ -394,20 +417,22 @@ class VictoriaLogsClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
         base_sel = self._base_filter(dir_val, site_val)
-        src_excl = self._excluded_host_filters("src_host")
-        dst_excl = self._excluded_host_filters("dst_host")
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded)
+        excl = f'src_host:!="" dst_host:!="" {pair_filters}'.strip()
         end_ts = int(time.time())
         expr = (
-            f"_time:{range_str} {base_sel} {src_excl} {dst_excl} "
+            f"_time:{range_str} {base_sel} {excl} "
             f"| stats by (src_host, dst_host) sum(bytes) as total_bytes "
             f"| sort by (total_bytes desc) | limit {n}"
         )
         results = extract_metric_results(self.stats_query(expr, time_ts=end_ts))[:n]
-        total_bits = self._total_bits(base_sel, range_str, time_ts=end_ts) or sum(
+        total_bits = self._total_bits(base_sel, range_str, time_ts=end_ts, excluded=excluded) or sum(
             r["value"] * 8.0 for r in results
         )
         return [
@@ -427,13 +452,17 @@ class VictoriaLogsClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
         base_sel = self._base_filter(dir_val, site_val)
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded, use_dash=True)
+        excl_part = f" {pair_filters}" if pair_filters else ""
         end_ts = int(time.time())
         expr = (
-            f"_time:{range_str} {base_sel} dst_port:>0 dst_port:<10000 "
+            f"_time:{range_str} {base_sel} dst_port:>0 dst_port:<10000{excl_part} "
             f"| stats by (dst_port) sum(bytes) as total_bytes "
             f"| sort by (total_bytes desc) | limit {n}"
         )
@@ -483,6 +512,7 @@ class VictoriaLogsClient:
         site_val: str | None = None,
         dir_val: str | None = None,
         peer_term: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
@@ -494,7 +524,12 @@ class VictoriaLogsClient:
         cleaned_peer = str(peer_term or "").strip()
         if cleaned_peer:
             parts.append(self._search_match_filter(cleaned_peer))
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded, use_dash=True)
+        if pair_filters:
+            parts.append(pair_filters)
         lines = self.log_query(" ".join(parts), range_str=range_str, limit=max(500, n))
+        lines = filter_excluded_flows(lines, excluded)
         return len(lines), lines[:n]
 
     def get_directory_data(

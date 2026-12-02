@@ -8,6 +8,7 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from typing import Any
 
 from nxtflow.backends import (
@@ -15,6 +16,8 @@ from nxtflow.backends import (
     aggregate_host_flows,
     build_directory_map,
     build_ssl_context,
+    filter_excluded_flows,
+    merge_excluded_hosts,
     percentile_95,
     rate_window_and_step,
     safe_int,
@@ -43,6 +46,15 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError, OverflowError):
         return default
     return num if math.isfinite(num) else default
+
+
+def _format_ch_string_array(values: Sequence[str]) -> str:
+    """Format a sequence of host strings as a ClickHouse Array(String) parameter literal."""
+    escaped: list[str] = []
+    for v in values:
+        s = str(v).replace("\\", "\\\\").replace("'", "\\'")
+        escaped.append(f"'{s}'")
+    return f"[{','.join(escaped)}]"
 
 
 def _normalize_ch_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -178,24 +190,23 @@ class ClickHouseClient:
             params["site"] = site_val
         return " AND ".join(clauses), params
 
-    def _excluded_host_clause(self, field: str, params: dict[str, Any]) -> str:
-        clauses = [f"{field} != ''"]
-        if self.config.excluded_hosts:
-            placeholders: list[str] = []
-            for idx, host in enumerate(self.config.excluded_hosts):
-                pname = f"excl_{field}_{idx}"
-                params[pname] = host
-                placeholders.append(f"{{{pname}:String}}")
-            clauses.append(f"{field} NOT IN ({', '.join(placeholders)})")
-        return " AND ".join(clauses)
+    def _excluded_pair_sql(self, params: dict[str, Any], excluded: Sequence[str]) -> str:
+        if not excluded:
+            return ""
+        params["exclude"] = _format_ch_string_array(excluded)
+        return "src_host NOT IN {exclude:Array(String)} AND dst_host NOT IN {exclude:Array(String)}"
 
     def _total_bits(
         self,
         range_str: str,
         dir_val: str | None = None,
         site_val: str | None = None,
+        excluded: Sequence[str] | None = None,
     ) -> float:
         where_sql, params = self._base_where(range_str, dir_val, site_val)
+        pair_sql = self._excluded_pair_sql(params, excluded or ())
+        if pair_sql:
+            where_sql = f"{where_sql} AND {pair_sql}"
         sql = f"SELECT sum(bytes) AS total_bytes FROM {self._table_ref} WHERE {where_sql} FORMAT JSON"
         rows = self.query_sql(sql, params)
         if not rows:
@@ -365,21 +376,26 @@ class ClickHouseClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         if field not in ("src_host", "dst_host"):
             raise ValueError(f"Unsupported top field {field!r}")
         range_str = validate_range(range_str)
         n = max(1, int(n))
         where_sql, params = self._base_where(range_str, dir_val, site_val)
-        excl_sql = self._excluded_host_clause(field, params)
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        clauses = [where_sql, f"{field} != ''"]
+        pair_sql = self._excluded_pair_sql(params, excluded)
+        if pair_sql:
+            clauses.append(pair_sql)
         params["limit"] = n
         sql = (
             f"SELECT {field} AS name, sum(bytes) AS total_bytes FROM {self._table_ref} "
-            f"WHERE {where_sql} AND {excl_sql} "
+            f"WHERE {' AND '.join(clauses)} "
             f"GROUP BY {field} ORDER BY total_bytes DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         rows = self.query_sql(sql, params)
-        total_bits = self._total_bits(range_str, dir_val, site_val) or sum(
+        total_bits = self._total_bits(range_str, dir_val, site_val, excluded=excluded) or sum(
             _safe_float(r.get("total_bytes"), 0.0) * 8.0 for r in rows
         )
         out: list[dict[str, Any]] = []
@@ -402,20 +418,24 @@ class ClickHouseClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
         where_sql, params = self._base_where(range_str, dir_val, site_val)
-        src_excl = self._excluded_host_clause("src_host", params)
-        dst_excl = self._excluded_host_clause("dst_host", params)
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        clauses = [where_sql, "src_host != ''", "dst_host != ''"]
+        pair_sql = self._excluded_pair_sql(params, excluded)
+        if pair_sql:
+            clauses.append(pair_sql)
         params["limit"] = n
         sql = (
             f"SELECT src_host, dst_host, sum(bytes) AS total_bytes FROM {self._table_ref} "
-            f"WHERE {where_sql} AND {src_excl} AND {dst_excl} "
+            f"WHERE {' AND '.join(clauses)} "
             f"GROUP BY src_host, dst_host ORDER BY total_bytes DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         rows = self.query_sql(sql, params)
-        total_bits = self._total_bits(range_str, dir_val, site_val) or sum(
+        total_bits = self._total_bits(range_str, dir_val, site_val, excluded=excluded) or sum(
             _safe_float(r.get("total_bytes"), 0.0) * 8.0 for r in rows
         )
         out: list[dict[str, Any]] = []
@@ -439,14 +459,20 @@ class ClickHouseClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
         where_sql, params = self._base_where(range_str, dir_val, site_val)
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        clauses = [where_sql, "dst_port > 0", "dst_port < 10000"]
+        pair_sql = self._excluded_pair_sql(params, excluded)
+        if pair_sql:
+            clauses.append(pair_sql)
         params["limit"] = n
         sql = (
             f"SELECT dst_port, sum(bytes) AS total_bytes FROM {self._table_ref} "
-            f"WHERE {where_sql} AND dst_port > 0 AND dst_port < 10000 "
+            f"WHERE {' AND '.join(clauses)} "
             f"GROUP BY dst_port ORDER BY total_bytes DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         rows = self.query_sql(sql, params)
@@ -557,6 +583,7 @@ class ClickHouseClient:
         site_val: str | None = None,
         dir_val: str | None = None,
         peer_term: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
@@ -570,6 +597,10 @@ class ClickHouseClient:
         if cleaned_peer:
             params["peer"] = cleaned_peer
             clauses.append(self._search_term_clause("peer"))
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_sql = self._excluded_pair_sql(params, excluded)
+        if pair_sql:
+            clauses.append(pair_sql)
         params["limit"] = max(500, n)
         full_where = " AND ".join(clauses)
         sql = (
@@ -579,6 +610,7 @@ class ClickHouseClient:
             f"ORDER BY ts DESC LIMIT {{limit:UInt32}} FORMAT JSON"
         )
         lines = [_normalize_ch_row(r) for r in self.query_sql(sql, params)]
+        lines = filter_excluded_flows(lines, excluded)
         return len(lines), lines[:n]
 
     def get_directory_data(

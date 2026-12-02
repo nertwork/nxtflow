@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import ssl
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any, Protocol
 
 from nxtflow.config import NxtflowConfig, load_config, parse_range_seconds, validate_backend
@@ -35,6 +36,7 @@ class TelemetryBackend(Protocol):
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     def get_top_connections_data(
@@ -43,6 +45,7 @@ class TelemetryBackend(Protocol):
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     def get_top_ports_data(
@@ -51,6 +54,7 @@ class TelemetryBackend(Protocol):
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     def get_host_data(
@@ -76,6 +80,7 @@ class TelemetryBackend(Protocol):
         site_val: str | None = None,
         dir_val: str | None = None,
         peer_term: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> tuple[int, list[dict[str, Any]]]: ...
 
     def get_directory_data(
@@ -290,6 +295,45 @@ def aggregate_sessions(lines: list[dict[str, Any]], limit: int = 30) -> list[dic
         if k[7]:
             row["nat_dst"] = k[7]
         out.append(row)
+    return out
+
+
+def merge_excluded_hosts(
+    config_excluded: Sequence[str] | None,
+    extra_excluded: Sequence[str] | None = None,
+) -> list[str]:
+    """Merge configured and caller-supplied excluded hosts, deduplicated in order."""
+    merged: list[str] = []
+    seen: set[str] = set()
+    for source in (config_excluded or (), extra_excluded or ()):
+        for item in source:
+            if item is None:
+                continue
+            cleaned = str(item).replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+            if not cleaned or cleaned in seen:
+                continue
+            seen.add(cleaned)
+            merged.append(cleaned)
+    return merged
+
+
+def filter_excluded_flows(
+    lines: list[dict[str, Any]],
+    excluded: Sequence[str] | None,
+) -> list[dict[str, Any]]:
+    """Filter out flow dicts whose src_host or dst_host matches any excluded host."""
+    if not excluded:
+        return lines
+    excluded_set = {str(h).strip().lower() for h in excluded if h is not None and str(h).strip()}
+    if not excluded_set:
+        return lines
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        src = str(line.get("src_host") or "").strip().lower()
+        dst = str(line.get("dst_host") or "").strip().lower()
+        if src in excluded_set or dst in excluded_set:
+            continue
+        out.append(line)
     return out
 
 

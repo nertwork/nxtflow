@@ -24,14 +24,83 @@
       --green-dim: rgba(16, 185, 129, 0.14);
       --violet: #8b5cf6;
       --violet-dim: rgba(139, 92, 246, 0.16);
+      --violet-text: #a78bfa;
       --amber: #f59e0b;
       --amber-dim: rgba(245, 158, 11, 0.15);
+      --port-text: #fcd34d;
+      --nat-text: #fbbf24;
       --rose: #ef4444;
       --rose-dim: rgba(239, 68, 68, 0.15);
+      --error-text: #fecaca;
+      --topbar-bg: rgba(9, 13, 22, 0.92);
+      --filterbar-bg: rgba(15, 22, 36, 0.78);
+      --filterbar-border: rgba(30, 45, 71, 0.7);
+      --surface-subtle: rgba(255, 255, 255, 0.018);
+      --surface-hover: rgba(255, 255, 255, 0.06);
+      --surface-pill: rgba(255, 255, 255, 0.05);
+      --bar-track: rgba(255, 255, 255, 0.06);
+      --table-row-border: rgba(30, 45, 71, 0.55);
+      --backdrop-bg: rgba(4, 7, 13, 0.68);
+      --tooltip-bg: #0f172a;
+      --tooltip-border: #2b4166;
+      --tooltip-text: #e6edf7;
+      --tooltip-muted: #8fa3c0;
+      --sankey-src: #00d4ff;
+      --sankey-src-border: #0ea5e9;
+      --sankey-dst: #8b5cf6;
+      --sankey-dst-border: #7c3aed;
+      --sankey-in: #10b981;
+      --sankey-in-border: #059669;
       --mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
       --sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       --radius: 10px;
       --shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    }
+
+    :root[data-theme="light"] {
+      --bg: #f3f6fb;
+      --bg-elevated: #ffffff;
+      --card: #ffffff;
+      --card-hover: #eef3fa;
+      --border: #d4dfee;
+      --border-bright: #98aecb;
+      --text: #0f172a;
+      --text-dim: #475569;
+      --text-muted: #64748b;
+      --cyan: #0284c7;
+      --cyan-dim: rgba(2, 132, 199, 0.12);
+      --green: #059669;
+      --green-dim: rgba(5, 150, 105, 0.12);
+      --violet: #7c3aed;
+      --violet-dim: rgba(124, 58, 237, 0.12);
+      --violet-text: #6d28d9;
+      --amber: #d97706;
+      --amber-dim: rgba(217, 119, 6, 0.12);
+      --port-text: #b45309;
+      --nat-text: #b45309;
+      --rose: #dc2626;
+      --rose-dim: rgba(220, 38, 38, 0.10);
+      --error-text: #991b1b;
+      --topbar-bg: rgba(255, 255, 255, 0.92);
+      --filterbar-bg: rgba(248, 250, 252, 0.92);
+      --filterbar-border: #d4dfee;
+      --surface-subtle: rgba(15, 23, 42, 0.025);
+      --surface-hover: rgba(15, 23, 42, 0.06);
+      --surface-pill: rgba(15, 23, 42, 0.05);
+      --bar-track: rgba(15, 23, 42, 0.08);
+      --table-row-border: #e2e8f0;
+      --backdrop-bg: rgba(15, 23, 42, 0.42);
+      --tooltip-bg: #ffffff;
+      --tooltip-border: #cbd5e1;
+      --tooltip-text: #0f172a;
+      --tooltip-muted: #475569;
+      --sankey-src: #0284c7;
+      --sankey-src-border: #0369a1;
+      --sankey-dst: #7c3aed;
+      --sankey-dst-border: #6d28d9;
+      --sankey-in: #059669;
+      --sankey-in-border: #047857;
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
     }
 
     * { box-sizing: border-box; }
@@ -57,7 +126,7 @@
       position: sticky;
       top: 0;
       z-index: 40;
-      background: rgba(9, 13, 22, 0.92);
+      background: var(--topbar-bg);
       backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
     }
@@ -155,7 +224,28 @@
 
     .icon-btn:hover {
       color: var(--text);
-      background: rgba(255, 255, 255, 0.06);
+      background: var(--surface-hover);
+    }
+
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .theme-toggle:hover {
+      border-color: var(--border-bright);
+      background: var(--card-hover);
     }
 
     .topbar-right {
@@ -228,7 +318,7 @@
       gap: 5px;
     }
 
-    .refresh-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+    .refresh-btn:hover { color: var(--text); background: var(--surface-hover); }
     .refresh-btn.spinning svg { animation: spin 0.8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -249,8 +339,8 @@
 
     /* Filter Bar */
     .filterbar {
-      border-top: 1px solid rgba(30, 45, 71, 0.7);
-      background: rgba(15, 22, 36, 0.78);
+      border-top: 1px solid var(--filterbar-border);
+      background: var(--filterbar-bg);
     }
 
     .filterbar-inner {
@@ -261,6 +351,72 @@
       align-items: center;
       gap: 16px;
       flex-wrap: wrap;
+    }
+
+    .exclude-bar {
+      padding-top: 5px;
+      padding-bottom: 7px;
+      border-top: 1px solid var(--filterbar-border);
+      gap: 10px;
+    }
+
+    .exclude-chips {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .exclude-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      background: var(--rose-dim);
+      color: var(--rose);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: background 0.14s, border-color 0.14s;
+    }
+
+    .exclude-pill:hover {
+      border-color: var(--rose);
+      background: rgba(239, 68, 68, 0.22);
+    }
+
+    .exclude-x {
+      font-size: 10.5px;
+      opacity: 0.85;
+    }
+
+    .exclude-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .exclude-input {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      font-family: var(--mono);
+      outline: none;
+      width: 165px;
+    }
+
+    .exclude-input:focus {
+      border-color: var(--cyan);
+    }
+
+    .exclude-input::placeholder {
+      color: var(--text-muted);
+      font-family: var(--sans);
     }
 
     .ctrl-group {
@@ -305,7 +461,7 @@
 
     .pill:hover {
       color: var(--text);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--surface-hover);
     }
 
     .pill.active {
@@ -322,7 +478,7 @@
 
     .pill.active[data-dir="up"] {
       background: var(--violet-dim);
-      color: #a78bfa;
+      color: var(--violet-text);
       box-shadow: inset 0 0 0 1px rgba(139, 92, 246, 0.4);
     }
 
@@ -368,7 +524,7 @@
       font-size: 10.5px;
       padding: 1px 6px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
+      background: var(--surface-pill);
       color: var(--text-dim);
     }
 
@@ -382,7 +538,7 @@
     .banner-error {
       background: var(--rose-dim);
       border: 1px solid rgba(239, 68, 68, 0.4);
-      color: #fecaca;
+      color: var(--error-text);
       padding: 10px 14px;
       border-radius: var(--radius);
       margin-bottom: 16px;
@@ -498,7 +654,7 @@
     .kpi-bar-track {
       height: 4px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
+      background: var(--bar-track);
       margin-top: 8px;
       overflow: hidden;
     }
@@ -526,7 +682,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      background: rgba(255, 255, 255, 0.015);
+      background: var(--surface-subtle);
     }
 
     .panel-title {
@@ -579,12 +735,12 @@
     .rank-row {
       position: relative;
       display: grid;
-      grid-template-columns: 24px minmax(0, 1fr) auto auto;
+      grid-template-columns: 24px minmax(0, 1fr) auto auto auto;
       align-items: center;
       gap: 10px;
       padding: 7px 10px;
       border-radius: 7px;
-      background: rgba(255, 255, 255, 0.018);
+      background: var(--surface-subtle);
       border: 1px solid transparent;
       overflow: hidden;
       transition: border-color 0.12s, background 0.12s;
@@ -648,7 +804,7 @@
     .link-port {
       background: rgba(245, 158, 11, 0.12);
       border: 1px solid rgba(245, 158, 11, 0.3);
-      color: #fcd34d;
+      color: var(--port-text);
       border-radius: 5px;
       padding: 1px 7px;
       font-family: var(--mono);
@@ -662,7 +818,7 @@
     .svc-tag {
       font-size: 10.5px;
       color: var(--text-dim);
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--surface-pill);
       border-radius: 4px;
       padding: 1px 6px;
     }
@@ -706,6 +862,40 @@
       border-color: var(--cyan);
       color: var(--cyan);
     }
+    .mini-action.danger {
+      border-color: rgba(239, 68, 68, 0.35);
+      color: var(--rose);
+      background: var(--rose-dim);
+    }
+    .mini-action.danger:hover {
+      border-color: var(--rose);
+      background: rgba(239, 68, 68, 0.22);
+    }
+
+    .hide-host-btn {
+      position: relative;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 5px;
+      padding: 1px 5px;
+      font-size: 11.5px;
+      line-height: 1.2;
+      cursor: pointer;
+      opacity: 0.65;
+      flex-shrink: 0;
+      transition: opacity 0.12s, color 0.12s, border-color 0.12s, background 0.12s;
+    }
+    .rank-row:hover .hide-host-btn,
+    .hide-host-btn:focus-visible {
+      opacity: 1;
+    }
+    .hide-host-btn:hover {
+      color: var(--rose);
+      border-color: rgba(239, 68, 68, 0.4);
+      background: var(--rose-dim);
+      opacity: 1;
+    }
 
     /* Tables */
     .table-scroll {
@@ -727,18 +917,18 @@
       letter-spacing: 0.05em;
       color: var(--text-muted);
       border-bottom: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.015);
+      background: var(--surface-subtle);
       white-space: nowrap;
     }
 
     td {
       padding: 8px 12px;
-      border-bottom: 1px solid rgba(30, 45, 71, 0.55);
+      border-bottom: 1px solid var(--table-row-border);
       vertical-align: middle;
     }
 
     tr:hover td {
-      background: rgba(255, 255, 255, 0.025);
+      background: var(--surface-hover);
     }
 
     .num {
@@ -766,11 +956,11 @@
       font-family: var(--mono);
       font-size: 10.5px;
       text-transform: uppercase;
-      background: rgba(255,255,255,0.06);
+      background: var(--surface-pill);
       color: var(--text-dim);
     }
     .dir-badge.down { background: var(--green-dim); color: var(--green); }
-    .dir-badge.up { background: var(--violet-dim); color: #a78bfa; }
+    .dir-badge.up { background: var(--violet-dim); color: var(--violet-text); }
     .dir-badge.lan { background: var(--amber-dim); color: var(--amber); }
 
     .proto-badge {
@@ -779,7 +969,7 @@
       border-radius: 4px;
       font-family: var(--mono);
       font-size: 11px;
-      background: rgba(255, 255, 255, 0.07);
+      background: var(--surface-pill);
       color: var(--text-dim);
     }
 
@@ -793,11 +983,11 @@
       font-size: 10.5px;
       background: rgba(245, 158, 11, 0.12);
       border: 1px solid rgba(245, 158, 11, 0.28);
-      color: #fbbf24;
+      color: var(--nat-text);
       vertical-align: middle;
     }
     .nat-pill .link-host {
-      color: #fcd34d;
+      color: var(--port-text);
       font-size: 10.5px;
     }
 
@@ -823,7 +1013,7 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--surface-pill);
       border: 1px solid var(--border);
       border-radius: 7px;
       padding: 4px 8px;
@@ -945,7 +1135,7 @@
     .drawer-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(4, 7, 13, 0.68);
+      background: var(--backdrop-bg);
       backdrop-filter: blur(3px);
       z-index: 60;
       opacity: 0;
@@ -1082,7 +1272,7 @@
     }
 
     .kv-tag {
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--surface-pill);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 2px 8px;
@@ -1112,7 +1302,7 @@
       </a>
 
       <form class="search-wrap" id="global-search-form" autocomplete="off">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7e9d" stroke-width="2" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" aria-hidden="true">
           <circle cx="11" cy="11" r="8"></circle>
           <path d="m21 21-4.35-4.35"></path>
         </svg>
@@ -1121,6 +1311,8 @@
       </form>
 
       <div class="topbar-right">
+        <button type="button" class="theme-toggle" id="theme-toggle" title="Switch to Light theme" aria-label="Toggle Light or Dark theme">☀️</button>
+
         <button type="button" class="status-pill" id="backend-pill" title="Click to toggle stream health details">
           <span class="pulse-dot" id="status-dot"></span>
           <span class="mono" id="status-pill-text">Connecting...</span>
@@ -1184,6 +1376,15 @@
             Host Directory <span class="badge-count" id="directory-count">0</span>
           </button>
         </div>
+      </div>
+      <div class="filterbar-inner exclude-bar">
+        <span class="ctrl-label">Exclude</span>
+        <div id="exclude-chips" class="exclude-chips"></div>
+        <form id="exclude-form" class="exclude-form" autocomplete="off">
+          <input id="exclude-input" class="exclude-input" type="text" placeholder="+ Exclude host..." aria-label="Exclude host" maxlength="253" />
+          <button type="submit" class="mini-action" title="Add host to exclusion filter">+ Add</button>
+        </form>
+        <button type="button" class="mini-action" id="exclude-clear-btn" style="display:none;">Clear all</button>
       </div>
     </div>
   </header>
@@ -1410,6 +1611,7 @@
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
         <button type="button" class="mini-action" id="drawer-back-btn" style="display:none;">← Back</button>
+        <button type="button" class="mini-action danger" id="drawer-exclude-btn" title="Exclude this host from views">⊘ Exclude</button>
         <button type="button" class="mini-action" id="drawer-search-btn">Search Flows</button>
         <button type="button" class="mini-action" id="drawer-close-btn">Close (Esc)</button>
       </div>
@@ -1514,10 +1716,15 @@
         "9100": "NODE-EXP", "9428": "VICTORIALOGS", "51820": "WG"
       };
 
+      const MAX_EXCLUDE_HOSTS = 20;
+      const THEME_STORAGE_KEY = "nxtflow_theme";
+
       const state = {
         range: "15m",
         site: "",
         dir: "",
+        exclude: [],
+        theme: "dark",
         refresh: 30,
         tab: "overview",
         q: "",
@@ -1526,6 +1733,7 @@
         lastExplorerData: null,
         host: "",
         hostHistory: [],
+        lastHostSessions: [],
         forceTableSankey: false,
         knownSites: [],
         directoryMap: {},
@@ -1616,6 +1824,159 @@
           openHostDrawer(label, true);
         });
         return btn;
+      }
+
+      function hideHostButton(hostName, titleOverride) {
+        const label = String(hostName || "").trim();
+        const btn = el("button", {
+          type: "button",
+          class: "hide-host-btn",
+          title: titleOverride || `Exclude ${label}`,
+          "aria-label": titleOverride || `Exclude ${label}`,
+          text: "⊘",
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          addExcludedHost(label);
+        });
+        return btn;
+      }
+
+      function normalizeExcludeList(items) {
+        const out = [];
+        const seen = new Set();
+        for (const raw of items || []) {
+          for (const part of String(raw || "").split(",")) {
+            const cleaned = part.trim();
+            if (!cleaned || seen.has(cleaned)) continue;
+            seen.add(cleaned);
+            out.push(cleaned);
+            if (out.length >= MAX_EXCLUDE_HOSTS) return out;
+          }
+        }
+        return out;
+      }
+
+      function getThemePalette() {
+        const styles = window.getComputedStyle(document.documentElement);
+        const read = (name, fallback) => (styles.getPropertyValue(name).trim() || fallback);
+        return {
+          text: read("--text", "#e6edf7"),
+          tooltipBg: read("--tooltip-bg", "#0f172a"),
+          tooltipBorder: read("--tooltip-border", "#2b4166"),
+          tooltipText: read("--tooltip-text", "#e6edf7"),
+          tooltipMuted: read("--tooltip-muted", "#8fa3c0"),
+          sankeySrc: read("--sankey-src", "#00d4ff"),
+          sankeySrcBorder: read("--sankey-src-border", "#0ea5e9"),
+          sankeyDst: read("--sankey-dst", "#8b5cf6"),
+          sankeyDstBorder: read("--sankey-dst-border", "#7c3aed"),
+          sankeyIn: read("--sankey-in", "#10b981"),
+          sankeyInBorder: read("--sankey-in-border", "#059669"),
+        };
+      }
+
+      function applyTheme(theme) {
+        const resolved = theme === "light" ? "light" : "dark";
+        state.theme = resolved;
+        document.documentElement.setAttribute("data-theme", resolved);
+        const toggleBtn = $("theme-toggle");
+        if (toggleBtn) {
+          toggleBtn.textContent = resolved === "light" ? "🌙" : "☀️";
+          toggleBtn.title = resolved === "light" ? "Switch to Dark theme" : "Switch to Light theme";
+          toggleBtn.setAttribute("aria-label", toggleBtn.title);
+        }
+      }
+
+      function initTheme() {
+        let saved = "";
+        try {
+          saved = window.localStorage.getItem(THEME_STORAGE_KEY) || "";
+        } catch {
+          saved = "";
+        }
+        if (saved === "light" || saved === "dark") {
+          applyTheme(saved);
+          return;
+        }
+        const prefersLight =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-color-scheme: light)").matches;
+        applyTheme(prefersLight ? "light" : "dark");
+      }
+
+      function toggleTheme() {
+        const next = state.theme === "light" ? "dark" : "light";
+        applyTheme(next);
+        try {
+          window.localStorage.setItem(THEME_STORAGE_KEY, next);
+        } catch {
+          // Ignore storage errors in restricted contexts.
+        }
+        if (state.lastConnections && state.lastConnections.length) {
+          renderSankey(state.lastConnections);
+        }
+        if (state.host && $("host-drawer").classList.contains("open") && state.lastHostSessions.length) {
+          renderHostSankey(state.host, state.lastHostSessions);
+        }
+      }
+
+      function renderExcludeChips() {
+        const box = $("exclude-chips");
+        const clearBtn = $("exclude-clear-btn");
+        if (!state.exclude.length) {
+          box.replaceChildren(el("span", { class: "panel-sub", text: "None" }));
+          clearBtn.style.display = "none";
+          return;
+        }
+        const pills = state.exclude.map((host) => {
+          const btn = el(
+            "button",
+            {
+              type: "button",
+              class: "exclude-pill",
+              title: `Remove exclusion for ${host}`,
+            },
+            el("span", { class: "exclude-x", "aria-hidden": "true", text: "✕" }),
+            el("span", { text: host })
+          );
+          btn.addEventListener("click", () => removeExcludedHost(host));
+          return btn;
+        });
+        box.replaceChildren(...pills);
+        clearBtn.style.display = "inline-flex";
+      }
+
+      function addExcludedHost(rawHost) {
+        const incoming = normalizeExcludeList([rawHost]);
+        if (!incoming.length) return;
+        const merged = normalizeExcludeList([...state.exclude, ...incoming]);
+        if (merged.length === state.exclude.length && merged.every((v, i) => v === state.exclude[i])) {
+          return;
+        }
+        state.exclude = merged;
+        if (state.host && state.exclude.includes(state.host)) {
+          closeHostDrawer();
+        }
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function removeExcludedHost(host) {
+        const next = state.exclude.filter((h) => h !== host);
+        if (next.length === state.exclude.length) return;
+        state.exclude = next;
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function clearExcludedHosts() {
+        if (!state.exclude.length) return;
+        state.exclude = [];
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
       }
 
       function portButton(portVal) {
@@ -1747,6 +2108,9 @@
 
         const host = params.get("host");
         if (host) state.host = host;
+
+        const excl = params.getAll("exclude");
+        if (excl.length) state.exclude = normalizeExcludeList(excl);
       }
 
       function syncUrlState() {
@@ -1754,6 +2118,7 @@
         if (state.range !== "15m") params.set("range", state.range);
         if (state.site) params.set("site", state.site);
         if (state.dir) params.set("dir", state.dir);
+        if (state.exclude.length) params.set("exclude", state.exclude.join(","));
         if (state.tab !== "overview") params.set("tab", state.tab);
         if (state.refresh !== 30) params.set("refresh", String(state.refresh));
         if (state.q) params.set("q", state.q);
@@ -1811,6 +2176,7 @@
         if (document.activeElement !== $("explorer-search-input")) {
           $("explorer-search-input").value = state.q;
         }
+        renderExcludeChips();
       }
 
       function renderSitePills(sites) {
@@ -1919,7 +2285,8 @@
             el("div", { class: "rank-idx", text: String(idx + 1) }),
             el("div", { class: "rank-name" }, hostButton(item.name)),
             el("div", { class: "rank-bytes", text: fmtBytes(item.bytes) }),
-            el("div", { class: "rank-share", text: fmtShare(item.share_pct) })
+            el("div", { class: "rank-share", text: fmtShare(item.share_pct) }),
+            hideHostButton(item.name)
           );
         });
         container.replaceChildren(...rows);
@@ -1945,8 +2312,10 @@
               "div",
               { class: "rank-name" },
               hostButton(item.src),
+              hideHostButton(item.src, `Exclude ${item.src}`),
               el("span", { class: "arrow-sep", text: "→" }),
               hostButton(item.dst),
+              hideHostButton(item.dst, `Exclude ${item.dst}`),
               inspectBtn
             ),
             el("div", { class: "rank-bytes", text: fmtBytes(item.bytes) }),
@@ -2001,8 +2370,8 @@
             null,
             el("td", null, hostButton(c.src)),
             el("td", { style: "width:34%;" },
-              el("div", { style: "background:rgba(255,255,255,0.05);border-radius:4px;height:8px;overflow:hidden;" },
-                el("div", { style: `width:${pct}%;height:100%;background:linear-gradient(90deg,#00d4ff,#8b5cf6);` })
+              el("div", { style: "background:var(--bar-track);border-radius:4px;height:8px;overflow:hidden;" },
+                el("div", { style: `width:${pct}%;height:100%;background:linear-gradient(90deg,var(--sankey-src),var(--sankey-dst));` })
               )
             ),
             el("td", null, hostButton(c.dst)),
@@ -2056,6 +2425,7 @@
           return;
         }
 
+        const palette = getThemePalette();
         const nodeMap = new Map();
         const linkMap = new Map();
         for (const item of topSlice) {
@@ -2068,7 +2438,7 @@
               name: srcId,
               rawHost: src,
               depth: 0,
-              itemStyle: { color: "#00d4ff", borderColor: "#0ea5e9" },
+              itemStyle: { color: palette.sankeySrc, borderColor: palette.sankeySrcBorder },
             });
           }
           if (!nodeMap.has(dstId)) {
@@ -2076,7 +2446,7 @@
               name: dstId,
               rawHost: dst,
               depth: 1,
-              itemStyle: { color: "#8b5cf6", borderColor: "#7c3aed" },
+              itemStyle: { color: palette.sankeyDst, borderColor: palette.sankeyDstBorder },
             });
           }
           const linkKey = `${srcId}\0${dstId}`;
@@ -2102,17 +2472,17 @@
           backgroundColor: "transparent",
           tooltip: {
             trigger: "item",
-            backgroundColor: "#0f172a",
-            borderColor: "#2b4166",
-            textStyle: { color: "#e6edf7", fontSize: 12 },
+            backgroundColor: palette.tooltipBg,
+            borderColor: palette.tooltipBorder,
+            textStyle: { color: palette.tooltipText, fontSize: 12 },
             formatter: (params) => {
               if (params.dataType === "edge") {
                 const d = params.data;
-                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong> (${escapeHtml(fmtShare(d.sharePct))})<br/><span style="color:#8fa3c0">Click link to search flows</span>`;
+                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong> (${escapeHtml(fmtShare(d.sharePct))})<br/><span style="color:${escapeHtml(palette.tooltipMuted)}">Click link to search flows</span>`;
               }
               const host = params.data && params.data.rawHost ? params.data.rawHost : params.name;
               const role = String(params.name || "").startsWith("src:") ? "Source" : "Destination";
-              return `${escapeHtml(role)}: <strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:#8fa3c0">Click node for Host Deep-Dive</span>`;
+              return `${escapeHtml(role)}: <strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:${escapeHtml(palette.tooltipMuted)}">Click node for Host Deep-Dive</span>`;
             },
           },
           series: [{
@@ -2133,7 +2503,7 @@
               opacity: 0.42,
             },
             label: {
-              color: "#e6edf7",
+              color: palette.text,
               fontFamily: "JetBrains Mono, monospace",
               fontSize: 11,
               width: 155,
@@ -2147,13 +2517,15 @@
 
       async function loadOverview() {
         const common = { range: state.range, site: state.site, dir: state.dir };
+        const excludeVal = state.exclude.length ? state.exclude.join(",") : undefined;
+        const topParams = excludeVal ? { ...common, exclude: excludeVal } : common;
         const [st, sum, topSrc, topDst, topConn, topPorts] = await Promise.all([
           apiGet("/api/status", { range: state.range }),
           apiGet("/api/summary", common),
-          apiGet("/api/top-sources", { ...common, limit: 15 }),
-          apiGet("/api/top-destinations", { ...common, limit: 15 }),
-          apiGet("/api/top-connections", { ...common, limit: 25 }),
-          apiGet("/api/top-ports", { ...common, limit: 15 }),
+          apiGet("/api/top-sources", { ...topParams, limit: 15 }),
+          apiGet("/api/top-destinations", { ...topParams, limit: 15 }),
+          apiGet("/api/top-connections", { ...topParams, limit: 25 }),
+          apiGet("/api/top-ports", { ...topParams, limit: 15 }),
         ]);
         renderStatus(st);
         renderSummary(sum);
@@ -2181,9 +2553,10 @@
         const peerLabel = state.pairDst ? ` ↔ "${state.pairDst}"` : "";
         const siteLabel = state.site ? ` · site:${state.site}` : "";
         const dirLabel = state.dir ? ` · dir:${state.dir}` : "";
+        const exclLabel = state.exclude.length ? ` · excl:${state.exclude.join(",")}` : "";
 
         $("explorer-count").textContent = String(flows.length);
-        $("explorer-summary").textContent = `${scopeLabel}${peerLabel}${siteLabel}${dirLabel} · ${flows.length} shown (${data.total_sampled || 0} sampled in ${state.range})`;
+        $("explorer-summary").textContent = `${scopeLabel}${peerLabel}${siteLabel}${dirLabel}${exclLabel} · ${flows.length} shown (${data.total_sampled || 0} sampled in ${state.range})`;
 
         const tbody = $("explorer-tbody");
         if (!flows.length) {
@@ -2234,14 +2607,18 @@
           pairBox.replaceChildren();
         }
 
-        const data = await apiGet("/api/search", {
+        const searchParams = {
           q: state.q.trim(),
           peer: state.pairDst.trim(),
           dir: state.dir,
           range: state.range,
           site: state.site,
           limit: 50,
-        });
+        };
+        if (state.exclude.length) {
+          searchParams.exclude = state.exclude.join(",");
+        }
+        const data = await apiGet("/api/search", searchParams);
         state.lastExplorerData = data;
         renderExplorerRows();
       }
@@ -2367,6 +2744,7 @@
           }
         }
 
+        const palette = getThemePalette();
         const nodeMap = new Map();
         const links = [];
         const hubId = `hub:${targetHost}`;
@@ -2377,7 +2755,7 @@
             name: hubId,
             rawHost: targetHost,
             depth: inbound.size > 0 ? 1 : 0,
-            itemStyle: { color: "#00d4ff", borderColor: "#38bdf8" },
+            itemStyle: { color: palette.sankeySrc, borderColor: palette.sankeySrcBorder },
           });
 
           const topIn = Array.from(inbound.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
@@ -2387,7 +2765,7 @@
               name: nid,
               rawHost: peer,
               depth: 0,
-              itemStyle: { color: "#10b981", borderColor: "#059669" },
+              itemStyle: { color: palette.sankeyIn, borderColor: palette.sankeyInBorder },
             });
             links.push({ source: nid, target: hubId, value: val, rawSrc: peer, rawDst: targetHost });
           }
@@ -2400,7 +2778,7 @@
               name: nid,
               rawHost: peer,
               depth: outDepth,
-              itemStyle: { color: "#8b5cf6", borderColor: "#7c3aed" },
+              itemStyle: { color: palette.sankeyDst, borderColor: palette.sankeyDstBorder },
             });
             links.push({ source: hubId, target: nid, value: val, rawSrc: targetHost, rawDst: peer });
           }
@@ -2411,10 +2789,10 @@
             const sid = `in:${src}`;
             const did = `out:${dst}`;
             if (!nodeMap.has(sid)) {
-              nodeMap.set(sid, { name: sid, rawHost: src, depth: 0, itemStyle: { color: "#00d4ff", borderColor: "#0ea5e9" } });
+              nodeMap.set(sid, { name: sid, rawHost: src, depth: 0, itemStyle: { color: palette.sankeySrc, borderColor: palette.sankeySrcBorder } });
             }
             if (!nodeMap.has(did)) {
-              nodeMap.set(did, { name: did, rawHost: dst, depth: 1, itemStyle: { color: "#8b5cf6", borderColor: "#7c3aed" } });
+              nodeMap.set(did, { name: did, rawHost: dst, depth: 1, itemStyle: { color: palette.sankeyDst, borderColor: palette.sankeyDstBorder } });
             }
             links.push({ source: sid, target: did, value: val, rawSrc: src, rawDst: dst });
           }
@@ -2451,17 +2829,17 @@
           backgroundColor: "transparent",
           tooltip: {
             trigger: "item",
-            backgroundColor: "#0f172a",
-            borderColor: "#2b4166",
-            textStyle: { color: "#e6edf7", fontSize: 12 },
+            backgroundColor: palette.tooltipBg,
+            borderColor: palette.tooltipBorder,
+            textStyle: { color: palette.tooltipText, fontSize: 12 },
             formatter: (params) => {
               if (params.dataType === "edge") {
                 const d = params.data;
-                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong><br/><span style="color:#8fa3c0">Click link to filter flows</span>`;
+                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong><br/><span style="color:${escapeHtml(palette.tooltipMuted)}">Click link to filter flows</span>`;
               }
               const host = params.data && params.data.rawHost ? params.data.rawHost : params.name;
               const hint = host === state.host ? "Inspected host" : "Click node to pivot";
-              return `<strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:#8fa3c0">${escapeHtml(hint)}</span>`;
+              return `<strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:${escapeHtml(palette.tooltipMuted)}">${escapeHtml(hint)}</span>`;
             },
           },
           series: [{
@@ -2478,7 +2856,7 @@
             links,
             lineStyle: { color: "gradient", curveness: 0.45, opacity: 0.45 },
             label: {
-              color: "#e6edf7",
+              color: palette.text,
               fontFamily: "JetBrains Mono, monospace",
               fontSize: 10.5,
               width: 126,
@@ -2506,6 +2884,12 @@
 
         $("drawer-back-btn").style.display = state.hostHistory.length ? "inline-flex" : "none";
         $("drawer-host-title").textContent = cleaned;
+        const exclBtn = $("drawer-exclude-btn");
+        if (exclBtn) {
+          const isExcluded = state.exclude.includes(cleaned);
+          exclBtn.textContent = isExcluded ? `✓ Excluded (${cleaned})` : `Exclude ${cleaned}`;
+          exclBtn.title = isExcluded ? `${cleaned} is excluded` : `Exclude ${cleaned} from dashboard views`;
+        }
 
         if (!silent) {
           $("drawer-host-meta").textContent = `Range: ${state.range} · Site: ${state.site || "all"} · Loading...`;
@@ -2597,6 +2981,7 @@
 
           // Host Traffic Flow Sankey
           const sessList = Array.isArray(sessions) ? sessions : [];
+          state.lastHostSessions = sessList;
           renderHostSankey(cleaned, sessList);
 
           // Top peers
@@ -2680,6 +3065,7 @@
       function closeHostDrawer() {
         state.host = "";
         state.hostHistory = [];
+        state.lastHostSessions = [];
         state.drawerReqId++;
         syncUrlState();
         if (state.hostSankeyChart) {
@@ -2759,6 +3145,17 @@
         $("kpi-card-lan").addEventListener("click", () => selectDir(state.dir === "lan" ? "" : "lan"));
 
         $("btn-refresh").addEventListener("click", refreshAll);
+        $("theme-toggle").addEventListener("click", toggleTheme);
+        $("exclude-form").addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const inp = $("exclude-input");
+          const val = inp.value.trim();
+          if (val) {
+            inp.value = "";
+            addExcludedHost(val);
+          }
+        });
+        $("exclude-clear-btn").addEventListener("click", clearExcludedHosts);
         $("auto-refresh").addEventListener("change", (ev) => {
           state.refresh = Number(ev.target.value) || 0;
           syncUrlState();
@@ -2829,11 +3226,15 @@
         $("drawer-search-btn").addEventListener("click", () => {
           if (state.host) triggerSearch(state.host, "");
         });
+        $("drawer-exclude-btn").addEventListener("click", () => {
+          if (state.host) addExcludedHost(state.host);
+        });
 
         $("brand-reset").addEventListener("click", (ev) => {
           ev.preventDefault();
           state.site = "";
           state.dir = "";
+          state.exclude = [];
           state.q = "";
           state.pairDst = "";
           state.explorerSort = "recent";
@@ -2857,6 +3258,7 @@
       }
 
       document.addEventListener("DOMContentLoaded", () => {
+        initTheme();
         readUrlState();
         bindEvents();
         syncControlsUi();

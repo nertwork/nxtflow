@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
@@ -1085,10 +1085,16 @@ def _format_ch_dt64_ms(ts_ns: int) -> str:
 class LokiShipper:
     """Thread-safe bounded ring buffer + background shipper (Loki, VictoriaLogs, ClickHouse, or JSONL file)."""
 
-    def __init__(self, cfg: EnricherConfig, metrics: EnricherMetrics) -> None:
+    def __init__(
+        self,
+        cfg: EnricherConfig,
+        metrics: EnricherMetrics,
+        recorrelate_fn: Callable[[dict[str, Any]], bool] | None = None,
+    ) -> None:
         cfg.clamp_bounds()
         self.cfg = cfg
         self.metrics = metrics
+        self._recorrelate_fn = recorrelate_fn
         self._buffer: deque[tuple[int, dict[str, Any], str]] = deque()
         self._cond = threading.Condition()
         self._ship_lock = threading.Lock()
@@ -1178,7 +1184,15 @@ class LokiShipper:
                     self._record_push_error(backend)
                     self.metrics.dropped_flows.inc(len(batch))
 
+    def _recorrelate_batch(self, batch: list[tuple[int, dict[str, Any], str]]) -> None:
+        if self._recorrelate_fn is None:
+            return
+        for idx, (ts_ns, rec, _line) in enumerate(batch):
+            if self._recorrelate_fn(rec):
+                batch[idx] = (ts_ns, rec, json.dumps(rec, separators=(",", ":")))
+
     def _ship_batch(self, batch: list[tuple[int, dict[str, Any], str]]) -> None:
+        self._recorrelate_batch(batch)
         with self._ship_lock:
             if self.cfg.shipper_mode in ("file", "alloy"):
                 self._write_file_batch(batch)
@@ -1544,7 +1558,7 @@ class EnricherPipeline:
             metrics=self.metrics,
         )
         self.netbox = NetBoxSync(self.cfg, self.metrics)
-        self.shipper = LokiShipper(self.cfg, self.metrics)
+        self.shipper = LokiShipper(self.cfg, self.metrics, recorrelate_fn=self.recorrelate_record)
 
         self._local_nets = _parse_cidr_list(self.cfg.local_cidrs)
         normalized_wan: set[str] = set()
@@ -1782,6 +1796,37 @@ class EnricherPipeline:
         self.metrics.flows_received.labels(site=self.cfg.site, dir=direction, proto=proto).inc()
         self.metrics.bytes_total.labels(site=self.cfg.site, dir=direction, proto=proto).inc(scaled_bytes)
         return enriched
+
+    def recorrelate_record(self, rec: dict[str, Any]) -> bool:
+        """Re-attempt reverse NAT correlation for an unmatched inbound WAN flow before shipping."""
+        if not self.cfg.nat_correlation_enabled:
+            return False
+        if rec.get("dir") != "down" or rec.get("nat_dst"):
+            return False
+        dst_addr = str(rec.get("dst_addr", "") or "").strip()
+        if not dst_addr or not self._is_wan_ip(dst_addr):
+            return False
+        src_addr = str(rec.get("src_addr", "") or "").strip()
+        if not src_addr or self.is_local_ip(src_addr):
+            return False
+        try:
+            src_port = _to_nonneg_int(rec.get("src_port"), "src_port")
+            dst_port = _to_nonneg_int(rec.get("dst_port"), "dst_port")
+        except (ValueError, TypeError, OverflowError):
+            return False
+        if src_port <= 0 or dst_port <= 0:
+            return False
+        proto = normalize_proto(rec.get("proto", ""))
+        matched_local_ip = self._nat_lookup(src_addr, src_port, dst_port, proto)
+        if not matched_local_ip:
+            return False
+
+        nat_dst = str(rec.get("dst_host", "") or "").strip() or self.resolve_host(dst_addr)
+        rec["nat_dst"] = nat_dst
+        rec["dst_addr"] = matched_local_ip
+        rec["dst_host"] = self.resolve_host(matched_local_ip)
+        self.metrics.nat_correlated_flows.inc()
+        return True
 
     def ingest_records(self, records: list[dict[str, Any]]) -> tuple[int, int]:
         """Enrich and enqueue a list of parsed GoFlow2 flow dicts."""
