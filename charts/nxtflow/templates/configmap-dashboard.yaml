@@ -1,20 +1,30 @@
 {{- if or (include "nxtflow.grafanaBundled" .) .Values.grafana.dashboardConfigMap.enabled }}
+{{- $backend := include "nxtflow.storageBackend" . -}}
 {{- $grafanaBundled := include "nxtflow.grafanaBundled" . -}}
 {{- $promBundled := include "nxtflow.prometheusBundled" . -}}
 {{- $ns := default .Release.Namespace .Values.grafana.dashboardConfigMap.namespace -}}
 {{- $lokiUid := default (ternary "loki" "" (not (empty $grafanaBundled))) .Values.grafana.datasourceUids.loki -}}
+{{- $vlUid := default (ternary "victorialogs" "" (not (empty $grafanaBundled))) .Values.grafana.datasourceUids.victorialogs -}}
+{{- $chUid := default (ternary "clickhouse" "" (not (empty $grafanaBundled))) .Values.grafana.datasourceUids.clickhouse -}}
 {{- $promUid := default (ternary "prometheus" "" (and (not (empty $grafanaBundled)) (or (not (empty $promBundled)) (not (empty .Values.grafana.externalPrometheusUrl))))) .Values.grafana.datasourceUids.prometheus -}}
-{{- $rawDash := .Files.Get "files/dashboards/nxtflow-overview.json" -}}
+{{- $dashFile := "nxtflow-overview.json" -}}
+{{- if eq $backend "victorialogs" -}}
+{{- $dashFile = "nxtflow-overview-victorialogs.json" -}}
+{{- else if eq $backend "clickhouse" -}}
+{{- $dashFile = "nxtflow-overview-clickhouse.json" -}}
+{{- end -}}
+{{- $rawDash := .Files.Get (printf "files/dashboards/%s" $dashFile) -}}
+{{- $svcExpr := printf "\"%s-metrics\"" (include "nxtflow.fullname" .) | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "\\\".*nxtflow.*\\\"" $svcExpr $rawDash -}}
+{{- if not (empty $promUid) -}}
+{{- $rawDash = replace "${DS_PROMETHEUS}" $promUid $rawDash -}}
+{{- end -}}
+{{- if eq $backend "loki" -}}
 {{- $jobLogql := .Values.collector.job | replace "\\" "\\\\" | replace "\"" "\\\"" -}}
 {{- $jobEscaped := printf "job=\"%s\"" $jobLogql | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
 {{- $rawDash = replace "job=\\\"nxtflow\\\"" $jobEscaped $rawDash -}}
-{{- $svcExpr := printf "\"%s-metrics\"" (include "nxtflow.fullname" .) | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
-{{- $rawDash = replace "\\\".*nxtflow.*\\\"" $svcExpr $rawDash -}}
 {{- if not (empty $lokiUid) -}}
 {{- $rawDash = replace "${DS_LOKI}" $lokiUid $rawDash -}}
-{{- end -}}
-{{- if not (empty $promUid) -}}
-{{- $rawDash = replace "${DS_PROMETHEUS}" $promUid $rawDash -}}
 {{- end -}}
 {{- $srcFilter := list -}}
 {{- $dstFilter := list -}}
@@ -47,6 +57,81 @@
 {{- $_ := set $dashObj "panels" $newPanels -}}
 {{- $rawDash = toPrettyJson $dashObj -}}
 {{- end -}}
+{{- else if eq $backend "victorialogs" -}}
+{{- $jobLogsql := .Values.collector.job | replace "\\" "\\\\" | replace "\"" "\\\"" -}}
+{{- $jobEscaped := printf "job:=\"%s\"" $jobLogsql | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "job:=\\\"nxtflow\\\"" $jobEscaped $rawDash -}}
+{{- if not (empty $vlUid) -}}
+{{- $rawDash = replace "${DS_VICTORIALOGS}" $vlUid $rawDash -}}
+{{- end -}}
+{{- $srcFilter := list -}}
+{{- $dstFilter := list -}}
+{{- range .Values.enricher.classification.excludedHosts -}}
+{{- $h := . | replace "\\" "\\\\" | replace "\"" "\\\"" -}}
+{{- $srcFilter = append $srcFilter (printf "src_host:!=\"%s\"" $h) -}}
+{{- $dstFilter = append $dstFilter (printf "dst_host:!=\"%s\"" $h) -}}
+{{- end -}}
+{{- $srcFilter = append $srcFilter "src_host:!=\"\"" -}}
+{{- $dstFilter = append $dstFilter "dst_host:!=\"\"" -}}
+{{- $srcExpr := join " " $srcFilter -}}
+{{- $dstExpr := join " " $dstFilter -}}
+{{- $srcExprJson := $srcExpr | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $dstExprJson := $dstExpr | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "src_host:!=\\\"multicast\\\" src_host:!=\\\"link-local\\\" src_host:!=\\\"\\\"" $srcExprJson $rawDash -}}
+{{- $rawDash = replace "dst_host:!=\\\"multicast\\\" dst_host:!=\\\"link-local\\\" dst_host:!=\\\"\\\"" $dstExprJson $rawDash -}}
+{{- if eq .Values.grafana.sankey.engine "netsage" -}}
+{{- $dashObj := fromJson $rawDash -}}
+{{- $newPanels := list -}}
+{{- $dsVlRef := ternary $vlUid "${DS_VICTORIALOGS}" (not (empty $vlUid)) -}}
+{{- $sankeyTarget := printf "job:=\"%s\" site:~\"$site\" dir:~\"$dir\" (_msg:~\"$search\" OR src_addr:~\"$search\" OR dst_addr:~\"$search\") %s %s | stats by (src_host, dst_host) sum(bytes) as Value | sort by (Value desc) | limit 25" $jobLogsql $srcExpr $dstExpr -}}
+{{- range $dashObj.panels -}}
+{{- if eq (int .id) 14 -}}
+{{- $netsage := dict "id" 14 "title" "Traffic Flow" "type" "netsage-sankey-panel" "gridPos" .gridPos "datasource" (dict "type" "victoriametrics-logs-datasource" "uid" $dsVlRef) "targets" (list (dict "expr" $sankeyTarget "refId" "A" "queryType" "stats")) "fieldConfig" (dict "defaults" (dict "unit" "bytes")) "transformations" .transformations "options" (dict "color" "#4477AA" "nodeColor" "#228833" "monochrome" false "nodePadding" 12 "nodeWidth" 18 "labelSize" 12 "iteration" 32 "valueField" "Value") -}}
+{{- $newPanels = append $newPanels $netsage -}}
+{{- else -}}
+{{- $newPanels = append $newPanels . -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $dashObj "panels" $newPanels -}}
+{{- $rawDash = toPrettyJson $dashObj -}}
+{{- end -}}
+{{- else if eq $backend "clickhouse" -}}
+{{- $jobSql := .Values.collector.job | replace "\\" "\\\\" | replace "'" "''" -}}
+{{- $jobSqlJson := printf "job = '%s'" $jobSql | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "job = 'nxtflow'" $jobSqlJson $rawDash -}}
+{{- $chTableRef := printf "%s.%s" (include "nxtflow.clickhouseDatabase" .) (include "nxtflow.clickhouseTable" .) -}}
+{{- $rawDash = replace "nxtflow.flows" $chTableRef $rawDash -}}
+{{- if not (empty $chUid) -}}
+{{- $rawDash = replace "${DS_CLICKHOUSE}" $chUid $rawDash -}}
+{{- end -}}
+{{- $exclQuoted := list -}}
+{{- range .Values.enricher.classification.excludedHosts -}}
+{{- $h := . | replace "\\" "\\\\" | replace "'" "''" -}}
+{{- $exclQuoted = append $exclQuoted (printf "'%s'" $h) -}}
+{{- end -}}
+{{- $exclQuoted = append $exclQuoted "''" -}}
+{{- $exclList := join ", " $exclQuoted -}}
+{{- $srcNotInJson := printf "src_host NOT IN (%s)" $exclList | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $dstNotInJson := printf "dst_host NOT IN (%s)" $exclList | toJson | trimPrefix "\"" | trimSuffix "\"" -}}
+{{- $rawDash = replace "src_host NOT IN ('multicast', 'link-local', '')" $srcNotInJson $rawDash -}}
+{{- $rawDash = replace "dst_host NOT IN ('multicast', 'link-local', '')" $dstNotInJson $rawDash -}}
+{{- if eq .Values.grafana.sankey.engine "netsage" -}}
+{{- $dashObj := fromJson $rawDash -}}
+{{- $newPanels := list -}}
+{{- $dsChRef := ternary $chUid "${DS_CLICKHOUSE}" (not (empty $chUid)) -}}
+{{- $sankeySql := printf "SELECT src_host, dst_host, sum(bytes) AS Value FROM %s WHERE $__timeFilter(ts) AND job = '%s' AND match(site, '^(${site:regex})$') AND match(dir, '^($dir)$') AND src_host NOT IN (%s) AND dst_host NOT IN (%s) AND (${search:sqlstring} = '' OR positionCaseInsensitive(concat(src_host, ' ', dst_host, ' ', src_addr, ' ', dst_addr, ' ', proto, ' ', toString(dst_port)), ${search:sqlstring}) > 0) GROUP BY src_host, dst_host ORDER BY Value DESC LIMIT 25" $chTableRef $jobSql $exclList $exclList -}}
+{{- range $dashObj.panels -}}
+{{- if eq (int .id) 14 -}}
+{{- $netsage := dict "id" 14 "title" "Traffic Flow" "type" "netsage-sankey-panel" "gridPos" .gridPos "datasource" (dict "type" "grafana-clickhouse-datasource" "uid" $dsChRef) "targets" (list (dict "editorType" "sql" "format" "table" "queryType" "table" "rawSql" $sankeySql "refId" "A")) "fieldConfig" (dict "defaults" (dict "unit" "bytes")) "options" (dict "color" "#4477AA" "nodeColor" "#228833" "monochrome" false "nodePadding" 12 "nodeWidth" 18 "labelSize" 12 "iteration" 32 "valueField" "Value") -}}
+{{- $newPanels = append $newPanels $netsage -}}
+{{- else -}}
+{{- $newPanels = append $newPanels . -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $dashObj "panels" $newPanels -}}
+{{- $rawDash = toPrettyJson $dashObj -}}
+{{- end -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -63,6 +148,6 @@ metadata:
     grafana_folder: {{ .Values.grafana.dashboardConfigMap.folderAnnotation | quote }}
   {{- end }}
 data:
-  nxtflow-overview.json: |
+  {{ $dashFile }}: |
 {{ $rawDash | indent 4 }}
 {{- end }}

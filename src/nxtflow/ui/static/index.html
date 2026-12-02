@@ -1,0 +1,3274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>nxtflow — Interactive NetFlow Telemetry</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" href="/favicon.ico" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" defer></script>
+  <style>
+    :root {
+      --bg: #090d16;
+      --bg-elevated: #0f1624;
+      --card: #121b2d;
+      --card-hover: #17233a;
+      --border: #1e2d47;
+      --border-bright: #2b4166;
+      --text: #e6edf7;
+      --text-dim: #8fa3c0;
+      --text-muted: #5f7391;
+      --cyan: #00d4ff;
+      --cyan-dim: rgba(0, 212, 255, 0.14);
+      --green: #10b981;
+      --green-dim: rgba(16, 185, 129, 0.14);
+      --violet: #8b5cf6;
+      --violet-dim: rgba(139, 92, 246, 0.16);
+      --violet-text: #a78bfa;
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.15);
+      --port-text: #fcd34d;
+      --nat-text: #fbbf24;
+      --rose: #ef4444;
+      --rose-dim: rgba(239, 68, 68, 0.15);
+      --error-text: #fecaca;
+      --topbar-bg: rgba(9, 13, 22, 0.92);
+      --filterbar-bg: rgba(15, 22, 36, 0.78);
+      --filterbar-border: rgba(30, 45, 71, 0.7);
+      --surface-subtle: rgba(255, 255, 255, 0.018);
+      --surface-hover: rgba(255, 255, 255, 0.06);
+      --surface-pill: rgba(255, 255, 255, 0.05);
+      --bar-track: rgba(255, 255, 255, 0.06);
+      --table-row-border: rgba(30, 45, 71, 0.55);
+      --backdrop-bg: rgba(4, 7, 13, 0.68);
+      --tooltip-bg: #0f172a;
+      --tooltip-border: #2b4166;
+      --tooltip-text: #e6edf7;
+      --tooltip-muted: #8fa3c0;
+      --sankey-src: #00d4ff;
+      --sankey-src-border: #0ea5e9;
+      --sankey-dst: #8b5cf6;
+      --sankey-dst-border: #7c3aed;
+      --sankey-in: #10b981;
+      --sankey-in-border: #059669;
+      --mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --radius: 10px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    }
+
+    :root[data-theme="light"] {
+      --bg: #f3f6fb;
+      --bg-elevated: #ffffff;
+      --card: #ffffff;
+      --card-hover: #eef3fa;
+      --border: #d4dfee;
+      --border-bright: #98aecb;
+      --text: #0f172a;
+      --text-dim: #475569;
+      --text-muted: #64748b;
+      --cyan: #0284c7;
+      --cyan-dim: rgba(2, 132, 199, 0.12);
+      --green: #059669;
+      --green-dim: rgba(5, 150, 105, 0.12);
+      --violet: #7c3aed;
+      --violet-dim: rgba(124, 58, 237, 0.12);
+      --violet-text: #6d28d9;
+      --amber: #d97706;
+      --amber-dim: rgba(217, 119, 6, 0.12);
+      --port-text: #b45309;
+      --nat-text: #b45309;
+      --rose: #dc2626;
+      --rose-dim: rgba(220, 38, 38, 0.10);
+      --error-text: #991b1b;
+      --topbar-bg: rgba(255, 255, 255, 0.92);
+      --filterbar-bg: rgba(248, 250, 252, 0.92);
+      --filterbar-border: #d4dfee;
+      --surface-subtle: rgba(15, 23, 42, 0.025);
+      --surface-hover: rgba(15, 23, 42, 0.06);
+      --surface-pill: rgba(15, 23, 42, 0.05);
+      --bar-track: rgba(15, 23, 42, 0.08);
+      --table-row-border: #e2e8f0;
+      --backdrop-bg: rgba(15, 23, 42, 0.42);
+      --tooltip-bg: #ffffff;
+      --tooltip-border: #cbd5e1;
+      --tooltip-text: #0f172a;
+      --tooltip-muted: #475569;
+      --sankey-src: #0284c7;
+      --sankey-src-border: #0369a1;
+      --sankey-dst: #7c3aed;
+      --sankey-dst-border: #6d28d9;
+      --sankey-in: #059669;
+      --sankey-in-border: #047857;
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--topbar-bg);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-row {
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      margin-right: 6px;
+    }
+
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, rgba(0, 212, 255, 0.22), rgba(139, 92, 246, 0.22));
+      border: 1px solid rgba(0, 212, 255, 0.4);
+      display: grid;
+      place-items: center;
+      color: var(--cyan);
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      display: block;
+      margin-top: -2px;
+    }
+
+    /* Global Search */
+    .search-wrap {
+      flex: 1 1 280px;
+      max-width: 460px;
+      display: flex;
+      align-items: center;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0 8px 0 11px;
+      transition: border-color 0.15s;
+    }
+
+    .search-wrap:focus-within {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.15);
+    }
+
+    .search-wrap input {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      padding: 7px 8px;
+      font-size: 12.5px;
+      outline: none;
+      font-family: var(--mono);
+    }
+
+    .search-wrap input::placeholder {
+      color: var(--text-muted);
+      font-family: var(--sans);
+    }
+
+    .icon-btn {
+      background: transparent;
+      border: 0;
+      color: var(--text-dim);
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 5px;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .icon-btn:hover {
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .theme-toggle:hover {
+      border-color: var(--border-bright);
+      background: var(--card-hover);
+    }
+
+    .topbar-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Status Pill */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .status-pill:hover {
+      border-color: var(--border-bright);
+      background: var(--card-hover);
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      animation: pulse 2.2s infinite;
+      flex-shrink: 0;
+    }
+
+    .pulse-dot.warn { background: var(--amber); box-shadow: none; animation: none; }
+    .pulse-dot.err { background: var(--rose); box-shadow: none; animation: none; }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+      70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+
+    .refresh-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px 6px;
+    }
+
+    .refresh-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-dim);
+      cursor: pointer;
+      padding: 4px 7px;
+      border-radius: 6px;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .refresh-btn:hover { color: var(--text); background: var(--surface-hover); }
+    .refresh-btn.spinning svg { animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .select-mini {
+      background: transparent;
+      color: var(--text);
+      border: 0;
+      font-size: 12px;
+      padding: 3px 4px;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .select-mini option {
+      background: var(--card);
+      color: var(--text);
+    }
+
+    /* Filter Bar */
+    .filterbar {
+      border-top: 1px solid var(--filterbar-border);
+      background: var(--filterbar-bg);
+    }
+
+    .filterbar-inner {
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .exclude-bar {
+      padding-top: 5px;
+      padding-bottom: 7px;
+      border-top: 1px solid var(--filterbar-border);
+      gap: 10px;
+    }
+
+    .exclude-chips {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .exclude-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      background: var(--rose-dim);
+      color: var(--rose);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: background 0.14s, border-color 0.14s;
+    }
+
+    .exclude-pill:hover {
+      border-color: var(--rose);
+      background: rgba(239, 68, 68, 0.22);
+    }
+
+    .exclude-x {
+      font-size: 10.5px;
+      opacity: 0.85;
+    }
+
+    .exclude-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .exclude-input {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      font-family: var(--mono);
+      outline: none;
+      width: 165px;
+    }
+
+    .exclude-input:focus {
+      border-color: var(--cyan);
+    }
+
+    .exclude-input::placeholder {
+      color: var(--text-muted);
+      font-family: var(--sans);
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-right: 2px;
+    }
+
+    .pill-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      border: 0;
+      background: transparent;
+      color: var(--text-dim);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s;
+      white-space: nowrap;
+    }
+
+    .pill:hover {
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+
+    .pill.active {
+      background: var(--cyan-dim);
+      color: var(--cyan);
+      box-shadow: inset 0 0 0 1px rgba(0, 212, 255, 0.35);
+    }
+
+    .pill.active[data-dir="down"] {
+      background: var(--green-dim);
+      color: var(--green);
+      box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.35);
+    }
+
+    .pill.active[data-dir="up"] {
+      background: var(--violet-dim);
+      color: var(--violet-text);
+      box-shadow: inset 0 0 0 1px rgba(139, 92, 246, 0.4);
+    }
+
+    .pill.active[data-dir="lan"] {
+      background: var(--amber-dim);
+      color: var(--amber);
+      box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.4);
+    }
+
+    .tab-bar {
+      margin-left: auto;
+      display: inline-flex;
+      gap: 4px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+    }
+
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-dim);
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      background: var(--card-hover);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--border-bright);
+    }
+
+    .badge-count {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface-pill);
+      color: var(--text-dim);
+    }
+
+    /* Main Container */
+    .main {
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 18px 20px 44px;
+    }
+
+    .banner-error {
+      background: var(--rose-dim);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: var(--error-text);
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      margin-bottom: 16px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .banner-error.visible { display: flex; }
+
+    /* Stream Health Popover Strip */
+    .stream-strip {
+      display: none;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      margin-bottom: 16px;
+    }
+    .stream-strip.visible { display: block; }
+
+    .stream-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .stream-chip {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 1200px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(160px, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .kpi-grid { grid-template-columns: 1fr 1fr; }
+    }
+
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.15s, transform 0.15s;
+    }
+
+    .kpi-card.clickable { cursor: pointer; }
+    .kpi-card.clickable:hover {
+      border-color: var(--border-bright);
+      background: var(--card-hover);
+    }
+
+    .kpi-accent {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: var(--cyan);
+    }
+    .kpi-card.down .kpi-accent { background: var(--green); }
+    .kpi-card.up .kpi-accent { background: var(--violet); }
+    .kpi-card.lan .kpi-accent { background: var(--amber); }
+    .kpi-card.streams .kpi-accent { background: linear-gradient(90deg, var(--cyan), var(--green)); }
+
+    .kpi-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-dim);
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 6px;
+    }
+
+    .kpi-val {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .kpi-sub {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--text-dim);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .kpi-bar-track {
+      height: 4px;
+      border-radius: 999px;
+      background: var(--bar-track);
+      margin-top: 8px;
+      overflow: hidden;
+    }
+
+    .kpi-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    /* Panels */
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-head {
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface-subtle);
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .sankey-wrap {
+      margin-bottom: 16px;
+    }
+
+    .sankey-canvas {
+      width: 100%;
+      height: 360px;
+      padding: 8px 12px;
+    }
+
+    .sankey-fallback {
+      padding: 12px 16px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .grid-2x2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    @media (max-width: 1040px) {
+      .grid-2x2 { grid-template-columns: 1fr; }
+    }
+
+    /* Ranked Bar Rows */
+    .rank-list {
+      padding: 8px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .rank-row {
+      position: relative;
+      display: grid;
+      grid-template-columns: 24px minmax(0, 1fr) auto auto auto;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: var(--surface-subtle);
+      border: 1px solid transparent;
+      overflow: hidden;
+      transition: border-color 0.12s, background 0.12s;
+    }
+
+    .rank-row:hover {
+      background: var(--card-hover);
+      border-color: var(--border-bright);
+    }
+
+    .rank-bar {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      background: linear-gradient(90deg, rgba(0, 212, 255, 0.14), rgba(0, 212, 255, 0.04));
+      pointer-events: none;
+      transition: width 0.3s ease;
+    }
+
+    .rank-bar.dst { background: linear-gradient(90deg, rgba(139, 92, 246, 0.16), rgba(139, 92, 246, 0.04)); }
+    .rank-bar.conn { background: linear-gradient(90deg, rgba(16, 185, 129, 0.16), rgba(16, 185, 129, 0.04)); }
+    .rank-bar.port { background: linear-gradient(90deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.04)); }
+
+    .rank-idx {
+      position: relative;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      text-align: right;
+    }
+
+    .rank-name {
+      position: relative;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .link-host {
+      background: transparent;
+      border: 0;
+      padding: 0;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .link-host:hover {
+      color: var(--cyan);
+      text-decoration: underline;
+    }
+
+    .link-port {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+      color: var(--port-text);
+      border-radius: 5px;
+      padding: 1px 7px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .link-port:hover {
+      background: rgba(245, 158, 11, 0.24);
+    }
+
+    .svc-tag {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      background: var(--surface-pill);
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
+
+    .rank-bytes {
+      position: relative;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .rank-share {
+      position: relative;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+      min-width: 48px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .arrow-sep {
+      color: var(--text-muted);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    .mini-action {
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-dim);
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 10.5px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .mini-action:hover {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .mini-action.danger {
+      border-color: rgba(239, 68, 68, 0.35);
+      color: var(--rose);
+      background: var(--rose-dim);
+    }
+    .mini-action.danger:hover {
+      border-color: var(--rose);
+      background: rgba(239, 68, 68, 0.22);
+    }
+
+    .hide-host-btn {
+      position: relative;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 5px;
+      padding: 1px 5px;
+      font-size: 11.5px;
+      line-height: 1.2;
+      cursor: pointer;
+      opacity: 0.65;
+      flex-shrink: 0;
+      transition: opacity 0.12s, color 0.12s, border-color 0.12s, background 0.12s;
+    }
+    .rank-row:hover .hide-host-btn,
+    .hide-host-btn:focus-visible {
+      opacity: 1;
+    }
+    .hide-host-btn:hover {
+      color: var(--rose);
+      border-color: rgba(239, 68, 68, 0.4);
+      background: var(--rose-dim);
+      opacity: 1;
+    }
+
+    /* Tables */
+    .table-scroll {
+      overflow-x: auto;
+      max-width: 100%;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th {
+      text-align: left;
+      padding: 9px 12px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--table-row-border);
+      vertical-align: middle;
+    }
+
+    tr:hover td {
+      background: var(--surface-hover);
+    }
+
+    .num {
+      text-align: right;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .site-badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 11px;
+      background: rgba(0, 212, 255, 0.12);
+      color: var(--cyan);
+      border: 1px solid rgba(0, 212, 255, 0.25);
+    }
+
+    .dir-badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      background: var(--surface-pill);
+      color: var(--text-dim);
+    }
+    .dir-badge.down { background: var(--green-dim); color: var(--green); }
+    .dir-badge.up { background: var(--violet-dim); color: var(--violet-text); }
+    .dir-badge.lan { background: var(--amber-dim); color: var(--amber); }
+
+    .proto-badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+      background: var(--surface-pill);
+      color: var(--text-dim);
+    }
+
+    .nat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      color: var(--nat-text);
+      vertical-align: middle;
+    }
+    .nat-pill .link-host {
+      color: var(--port-text);
+      font-size: 10.5px;
+    }
+
+    .host-cell {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      min-width: 0;
+    }
+    .host-flow-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ip-sub {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+    .ip-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-pill);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text);
+    }
+    .ip-chip-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--cyan);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .ip-chip-btn:hover { text-decoration: underline; }
+    .ip-ext-link {
+      color: var(--text-dim);
+      text-decoration: none;
+      font-size: 10.5px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+    .ip-ext-link:hover {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .sort-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 2px;
+    }
+    .sort-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .sort-btn.active {
+      background: rgba(0, 212, 255, 0.16);
+      color: var(--cyan);
+    }
+
+    /* Views */
+    .view-section { display: none; }
+    .view-section.active { display: block; }
+
+    .toolbar-row {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .input-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      font-family: var(--mono);
+      outline: none;
+      min-width: 240px;
+    }
+    .input-box:focus {
+      border-color: var(--cyan);
+    }
+
+    .btn-primary {
+      background: rgba(0, 212, 255, 0.16);
+      border: 1px solid rgba(0, 212, 255, 0.45);
+      color: var(--cyan);
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover {
+      background: rgba(0, 212, 255, 0.25);
+    }
+
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-dim);
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      cursor: pointer;
+      font-family: var(--mono);
+    }
+    .chip:hover {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+
+    .empty-state {
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    /* Slide-Over Host Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--backdrop-bg);
+      backdrop-filter: blur(3px);
+      z-index: 60;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .drawer-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer {
+      position: fixed;
+      top: 0; right: 0; bottom: 0;
+      width: min(780px, 96vw);
+      background: var(--bg-elevated);
+      border-left: 1px solid var(--border-bright);
+      z-index: 70;
+      transform: translateX(100%);
+      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .drawer.open { transform: translateX(0); }
+
+    .drawer-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--card);
+      flex-shrink: 0;
+    }
+
+    .drawer-title-wrap {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .drawer-title {
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--cyan);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .drawer-meta {
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 16px 18px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .drawer-body > * {
+      flex-shrink: 0;
+      min-width: 0;
+    }
+
+    .drawer-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 640px) {
+      .drawer-kpis { grid-template-columns: 1fr 1fr; }
+    }
+
+    .mini-kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+
+    .mini-kpi-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+
+    .mini-kpi-val {
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 700;
+      margin-top: 3px;
+    }
+
+    .drawer-subgrid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 12px;
+    }
+    .drawer-subgrid > * {
+      min-width: 0;
+    }
+    .drawer .host-flow-line {
+      max-width: 100%;
+    }
+    .drawer .link-host {
+      max-width: 240px;
+    }
+    @media (max-width: 680px) {
+      .drawer-subgrid { grid-template-columns: 1fr; }
+      .drawer .link-host { max-width: 170px; }
+    }
+
+    .pill-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .kv-tag {
+      background: var(--surface-pill);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <a class="brand" href="#overview" id="brand-reset">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="5" cy="6" r="2.5"></circle>
+            <circle cx="5" cy="18" r="2.5"></circle>
+            <circle cx="19" cy="12" r="2.5"></circle>
+            <path d="M7.5 7c4 0 5 5 9 5"></path>
+            <path d="M7.5 17c4 0 5-5 9-5"></path>
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">nxtflow</span>
+          <span class="brand-sub">NetFlow · IPFIX · sFlow Telemetry</span>
+        </div>
+      </a>
+
+      <form class="search-wrap" id="global-search-form" autocomplete="off">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <path d="m21 21-4.35-4.35"></path>
+        </svg>
+        <input id="global-search-input" type="search" placeholder="Search IP, hostname, port, or proto (Enter)..." aria-label="Search flows" />
+        <button type="submit" class="icon-btn" title="Search flows">Go</button>
+      </form>
+
+      <div class="topbar-right">
+        <button type="button" class="theme-toggle" id="theme-toggle" title="Switch to Light theme" aria-label="Toggle Light or Dark theme">☀️</button>
+
+        <button type="button" class="status-pill" id="backend-pill" title="Click to toggle stream health details">
+          <span class="pulse-dot" id="status-dot"></span>
+          <span class="mono" id="status-pill-text">Connecting...</span>
+        </button>
+
+        <div class="refresh-group">
+          <button type="button" class="refresh-btn" id="btn-refresh" title="Refresh now">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <polyline points="21 3 21 9 15 9"></polyline>
+            </svg>
+            <span id="last-updated" class="mono">--:--:--</span>
+          </button>
+          <select id="auto-refresh" class="select-mini" aria-label="Auto-refresh interval">
+            <option value="0">Auto: Off</option>
+            <option value="15">15s</option>
+            <option value="30" selected>30s</option>
+            <option value="60">60s</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="filterbar">
+      <div class="filterbar-inner">
+        <div class="ctrl-group">
+          <span class="ctrl-label">Site</span>
+          <div class="pill-row" id="site-pills">
+            <button type="button" class="pill active" data-site="">All Sites</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">Dir</span>
+          <div class="pill-row" id="dir-pills">
+            <button type="button" class="pill active" data-dir="">All</button>
+            <button type="button" class="pill" data-dir="down">Download</button>
+            <button type="button" class="pill" data-dir="up">Upload</button>
+            <button type="button" class="pill" data-dir="lan">LAN</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">Range</span>
+          <div class="pill-row" id="range-pills">
+            <button type="button" class="pill" data-range="5m">5m</button>
+            <button type="button" class="pill active" data-range="15m">15m</button>
+            <button type="button" class="pill" data-range="1h">1h</button>
+            <button type="button" class="pill" data-range="6h">6h</button>
+            <button type="button" class="pill" data-range="24h">24h</button>
+            <button type="button" class="pill" data-range="7d">7d</button>
+          </div>
+        </div>
+
+        <div class="tab-bar" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="overview">Overview</button>
+          <button type="button" class="tab-btn" data-tab="explorer">
+            Flow Explorer <span class="badge-count" id="explorer-count">0</span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="directory">
+            Host Directory <span class="badge-count" id="directory-count">0</span>
+          </button>
+        </div>
+      </div>
+      <div class="filterbar-inner exclude-bar">
+        <span class="ctrl-label">Exclude</span>
+        <div id="exclude-chips" class="exclude-chips"></div>
+        <form id="exclude-form" class="exclude-form" autocomplete="off">
+          <input id="exclude-input" class="exclude-input" type="text" placeholder="+ Exclude host..." aria-label="Exclude host" maxlength="253" />
+          <button type="submit" class="mini-action" title="Add host to exclusion filter">+ Add</button>
+        </form>
+        <button type="button" class="mini-action" id="exclude-clear-btn" style="display:none;">Clear all</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <div id="error-banner" class="banner-error" role="alert">
+      <span id="error-banner-text"></span>
+      <button type="button" class="mini-action" id="error-dismiss">Dismiss</button>
+    </div>
+
+    <section id="stream-strip" class="stream-strip">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <strong style="font-size:12.5px;">Collector Stream Health</strong>
+        <span class="panel-sub mono" id="stream-strip-meta"></span>
+      </div>
+      <div id="stream-grid" class="stream-grid"></div>
+    </section>
+
+    <!-- OVERVIEW TAB -->
+    <section id="view-overview" class="view-section active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-accent"></div>
+          <div class="kpi-head">
+            <span>Total Traffic</span>
+            <span class="mono" id="kpi-window-badge">15m</span>
+          </div>
+          <div class="kpi-val" id="kpi-total-bytes">—</div>
+          <div class="kpi-sub mono">
+            <span id="kpi-total-avg">Avg —</span>
+            <span id="kpi-total-p95">P95 —</span>
+          </div>
+          <div class="kpi-bar-track">
+            <div class="kpi-bar-fill" style="width:100%;background:var(--cyan);"></div>
+          </div>
+        </div>
+
+        <div class="kpi-card down clickable" id="kpi-card-down" title="Click to filter by Download">
+          <div class="kpi-accent"></div>
+          <div class="kpi-head">
+            <span>Download</span>
+            <span class="mono" id="kpi-down-share">0%</span>
+          </div>
+          <div class="kpi-val" id="kpi-down-bytes">—</div>
+          <div class="kpi-sub mono">
+            <span id="kpi-down-avg">Avg —</span>
+            <span id="kpi-down-p95">P95 —</span>
+          </div>
+          <div class="kpi-bar-track">
+            <div class="kpi-bar-fill" id="kpi-down-bar" style="width:0%;background:var(--green);"></div>
+          </div>
+        </div>
+
+        <div class="kpi-card up clickable" id="kpi-card-up" title="Click to filter by Upload">
+          <div class="kpi-accent"></div>
+          <div class="kpi-head">
+            <span>Upload</span>
+            <span class="mono" id="kpi-up-share">0%</span>
+          </div>
+          <div class="kpi-val" id="kpi-up-bytes">—</div>
+          <div class="kpi-sub mono">
+            <span id="kpi-up-avg">Avg —</span>
+            <span id="kpi-up-p95">P95 —</span>
+          </div>
+          <div class="kpi-bar-track">
+            <div class="kpi-bar-fill" id="kpi-up-bar" style="width:0%;background:var(--violet);"></div>
+          </div>
+        </div>
+
+        <div class="kpi-card lan clickable" id="kpi-card-lan" title="Click to filter by LAN">
+          <div class="kpi-accent"></div>
+          <div class="kpi-head">
+            <span>LAN</span>
+            <span class="mono" id="kpi-lan-share">0%</span>
+          </div>
+          <div class="kpi-val" id="kpi-lan-bytes">—</div>
+          <div class="kpi-sub mono">
+            <span id="kpi-lan-avg">Avg —</span>
+            <span id="kpi-lan-p95">P95 —</span>
+          </div>
+          <div class="kpi-bar-track">
+            <div class="kpi-bar-fill" id="kpi-lan-bar" style="width:0%;background:var(--amber);"></div>
+          </div>
+        </div>
+
+        <div class="kpi-card streams">
+          <div class="kpi-accent"></div>
+          <div class="kpi-head">
+            <span>Active Sites / Streams</span>
+            <span class="mono" id="kpi-backend-name">—</span>
+          </div>
+          <div class="kpi-val" id="kpi-streams-val">—</div>
+          <div class="kpi-sub" id="kpi-sites-list"></div>
+        </div>
+      </div>
+
+      <!-- SANKEY FLOW GRAPH -->
+      <div class="panel sankey-wrap">
+        <div class="panel-head">
+          <div class="panel-title">
+            <span>Interactive Flow Sankey</span>
+            <span class="panel-sub" id="sankey-hint">Click any node for Host Deep-Dive · Click any link to search pair flows</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="panel-sub mono" id="sankey-scope"></span>
+            <button type="button" class="mini-action" id="btn-sankey-mode">Table View</button>
+          </div>
+        </div>
+        <div id="sankey-chart" class="sankey-canvas"></div>
+        <div id="sankey-fallback" class="sankey-fallback" style="display:none;"></div>
+      </div>
+
+      <!-- 2x2 TOP DRILL-DOWN PANELS -->
+      <div class="grid-2x2">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Top Sources</div>
+            <span class="panel-sub">Click host for deep-dive</span>
+          </div>
+          <div id="panel-top-sources" class="rank-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Top Destinations</div>
+            <span class="panel-sub">Click host for deep-dive</span>
+          </div>
+          <div id="panel-top-destinations" class="rank-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Top Conversations</div>
+            <span class="panel-sub">Click host or inspect pair</span>
+          </div>
+          <div id="panel-top-connections" class="rank-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Top Destination Ports</div>
+            <span class="panel-sub">Click port to search flows</span>
+          </div>
+          <div id="panel-top-ports" class="rank-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FLOW EXPLORER TAB -->
+    <section id="view-explorer" class="view-section">
+      <div class="panel">
+        <div class="toolbar-row">
+          <form id="explorer-search-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" autocomplete="off">
+            <input id="explorer-search-input" class="input-box" type="search" placeholder="Filter by IP, hostname, port, or protocol..." />
+            <button type="submit" class="btn-primary">Search Flows</button>
+          </form>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <span class="ctrl-label">Quick:</span>
+            <button type="button" class="chip" data-quick="443">:443</button>
+            <button type="button" class="chip" data-quick="53">:53</button>
+            <button type="button" class="chip" data-quick="22">:22</button>
+            <button type="button" class="chip" data-quick="TCP">TCP</button>
+            <button type="button" class="chip" data-quick="UDP">UDP</button>
+          </div>
+          <div class="sort-toggle" id="explorer-sort-toggle" role="group" aria-label="Sort flows">
+            <span class="ctrl-label" style="padding:0 4px;">Sort:</span>
+            <button type="button" class="sort-btn active" data-sort="recent">Recent</button>
+            <button type="button" class="sort-btn" data-sort="largest">Largest</button>
+          </div>
+          <div id="pair-filter-pill" style="display:none;margin-left:auto;"></div>
+        </div>
+        <div class="panel-head">
+          <span class="panel-sub mono" id="explorer-summary">Enter a search term or click a Sankey link / port to explore raw enriched flows.</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Site</th>
+                <th>Dir</th>
+                <th>Source</th>
+                <th>Destination</th>
+                <th class="num">Port</th>
+                <th>Proto</th>
+                <th class="num">Bytes</th>
+              </tr>
+            </thead>
+            <tbody id="explorer-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- HOST DIRECTORY TAB -->
+    <section id="view-directory" class="view-section">
+      <div class="panel">
+        <div class="toolbar-row">
+          <input id="dir-filter-input" class="input-box" type="search" placeholder="Filter IP or resolved hostname..." />
+          <span class="panel-sub mono" id="dir-summary">Loading directory...</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>IP Address</th>
+                <th>Resolved Hostname</th>
+                <th class="num">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="directory-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SLIDE-OVER HOST DEEP-DIVE DRAWER -->
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="host-drawer" class="drawer" aria-hidden="true" aria-label="Host Deep-Dive">
+    <div class="drawer-head">
+      <div class="drawer-title-wrap">
+        <div class="drawer-title" id="drawer-host-title">—</div>
+        <div class="drawer-meta mono" id="drawer-host-meta">Loading host telemetry...</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <button type="button" class="mini-action" id="drawer-back-btn" style="display:none;">← Back</button>
+        <button type="button" class="mini-action danger" id="drawer-exclude-btn" title="Exclude this host from views">⊘ Exclude</button>
+        <button type="button" class="mini-action" id="drawer-search-btn">Search Flows</button>
+        <button type="button" class="mini-action" id="drawer-close-btn">Close (Esc)</button>
+      </div>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-kpis">
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Flows</div>
+          <div class="mini-kpi-val" id="drawer-flows">—</div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Total Traffic</div>
+          <div class="mini-kpi-val" id="drawer-bytes">—</div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Sites</div>
+          <div class="pill-tags" id="drawer-sites"></div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Directions</div>
+          <div class="pill-tags" id="drawer-dirs"></div>
+        </div>
+      </div>
+
+      <div class="panel" id="drawer-ips-panel">
+        <div class="panel-head">
+          <div class="panel-title">Observed IP Addresses</div>
+          <span class="panel-sub mono" id="drawer-ips-count">0 IPs</span>
+        </div>
+        <div class="pill-tags" id="drawer-ips" style="padding:10px 14px;"></div>
+      </div>
+
+      <div class="panel" id="drawer-sankey-panel">
+        <div class="panel-head">
+          <div class="panel-title">Host Traffic Flow Sankey</div>
+          <span class="panel-sub mono" id="drawer-sankey-scope">Inbound → Host → Outbound · Click peer to pivot</span>
+        </div>
+        <div id="drawer-sankey-chart" style="width:100%;height:290px;"></div>
+        <div id="drawer-sankey-empty" class="empty-state" style="display:none;">No session flow pairs available for Sankey view.</div>
+      </div>
+
+      <div class="drawer-subgrid">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Top Peers</div>
+            <span class="panel-sub">Click peer to pivot</span>
+          </div>
+          <div id="drawer-peers" class="rank-list"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Top Ports</div>
+            <span class="panel-sub">Click port to search</span>
+          </div>
+          <div id="drawer-ports" class="rank-list"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Active 5-Tuple Sessions</div>
+          <span class="panel-sub mono" id="drawer-sessions-count">0 sessions</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Site</th>
+                <th>Src</th>
+                <th>Dst</th>
+                <th class="num">Port</th>
+                <th>Proto</th>
+                <th class="num">Flows</th>
+                <th class="num">Traffic</th>
+              </tr>
+            </thead>
+            <tbody id="drawer-sessions-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const WELL_KNOWN_PORTS = {
+        "20": "FTP-DATA", "21": "FTP", "22": "SSH", "23": "TELNET", "25": "SMTP",
+        "53": "DNS", "67": "DHCP", "68": "DHCP", "80": "HTTP", "110": "POP3",
+        "111": "RPC", "123": "NTP", "137": "NETBIOS", "138": "NETBIOS", "139": "NETBIOS",
+        "143": "IMAP", "161": "SNMP", "162": "SNMP-TRAP", "389": "LDAP",
+        "443": "HTTPS", "445": "SMB", "465": "SMTPS", "500": "IKE", "514": "SYSLOG",
+        "587": "SUBMISSION", "636": "LDAPS", "853": "DoT", "993": "IMAPS", "995": "POP3S",
+        "1194": "OpenVPN", "1433": "MSSQL", "1701": "L2TP", "1723": "PPTP",
+        "1883": "MQTT", "1900": "SSDP", "2049": "NFS", "2379": "ETCD",
+        "3000": "GRAFANA/DEV", "3100": "LOKI", "3306": "MySQL", "3389": "RDP",
+        "3478": "STUN", "4500": "IPSEC-NAT", "5000": "UPnP/REG", "5060": "SIP",
+        "5201": "IPERF3", "5353": "mDNS", "5432": "PG", "5900": "VNC", "6379": "Redis",
+        "6443": "K8S-API", "8000": "HTTP-Alt", "8080": "HTTP-Alt", "8123": "CLICKHOUSE/HA",
+        "8443": "HTTPS-Alt", "8883": "MQTTS", "9000": "SONAR/MINIO", "9090": "PROMETHEUS",
+        "9100": "NODE-EXP", "9428": "VICTORIALOGS", "51820": "WG"
+      };
+
+      const MAX_EXCLUDE_HOSTS = 20;
+      const THEME_STORAGE_KEY = "nxtflow_theme";
+
+      const state = {
+        range: "15m",
+        site: "",
+        dir: "",
+        exclude: [],
+        theme: "dark",
+        refresh: 30,
+        tab: "overview",
+        q: "",
+        pairDst: "",
+        explorerSort: "recent",
+        lastExplorerData: null,
+        host: "",
+        hostHistory: [],
+        lastHostSessions: [],
+        forceTableSankey: false,
+        knownSites: [],
+        directoryMap: {},
+        lastConnections: [],
+        lastStatus: null,
+        refreshTimer: null,
+        sankeyChart: null,
+        hostSankeyChart: null,
+        inflight: false,
+        drawerReqId: 0,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function el(tag, attrs, ...children) {
+        const node = document.createElement(tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v === null || v === undefined) continue;
+            if (k === "class") node.className = v;
+            else if (k === "text") node.textContent = String(v);
+            else if (k.startsWith("data-")) node.setAttribute(k, String(v));
+            else if (k === "title") node.title = String(v);
+            else if (k === "style") node.setAttribute("style", String(v));
+            else if (k === "type") node.type = String(v);
+            else node.setAttribute(k, String(v));
+          }
+        }
+        for (const child of children) {
+          if (child === null || child === undefined) continue;
+          if (typeof child === "string" || typeof child === "number") {
+            node.appendChild(document.createTextNode(String(child)));
+          } else {
+            node.appendChild(child);
+          }
+        }
+        return node;
+      }
+
+      function escapeHtml(raw) {
+        return String(raw ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function fmtBytes(b) {
+        let val = Number(b || 0);
+        if (!Number.isFinite(val)) val = 0;
+        const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+        let idx = 0;
+        while (Math.abs(val) >= 1024 && idx < units.length - 1) {
+          val /= 1024;
+          idx++;
+        }
+        return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+      }
+
+      function fmtBps(bps) {
+        let val = Number(bps || 0);
+        if (!Number.isFinite(val)) val = 0;
+        const units = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
+        let idx = 0;
+        while (Math.abs(val) >= 1000 && idx < units.length - 1) {
+          val /= 1000;
+          idx++;
+        }
+        return `${val.toFixed(1)} ${units[idx]}`;
+      }
+
+      function fmtShare(pct) {
+        const val = Number(pct || 0);
+        return `${Number.isFinite(val) ? val.toFixed(1) : "0.0"}%`;
+      }
+
+      function hostButton(hostName, titleOverride) {
+        const label = String(hostName || "?");
+        const btn = el("button", {
+          type: "button",
+          class: "link-host",
+          title: titleOverride || `Deep-dive ${label}`,
+          text: label,
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openHostDrawer(label, true);
+        });
+        return btn;
+      }
+
+      function hideHostButton(hostName, titleOverride) {
+        const label = String(hostName || "").trim();
+        const btn = el("button", {
+          type: "button",
+          class: "hide-host-btn",
+          title: titleOverride || `Exclude ${label}`,
+          "aria-label": titleOverride || `Exclude ${label}`,
+          text: "⊘",
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          addExcludedHost(label);
+        });
+        return btn;
+      }
+
+      function normalizeExcludeList(items) {
+        const out = [];
+        const seen = new Set();
+        for (const raw of items || []) {
+          for (const part of String(raw || "").split(",")) {
+            const cleaned = part.trim();
+            if (!cleaned || seen.has(cleaned)) continue;
+            seen.add(cleaned);
+            out.push(cleaned);
+            if (out.length >= MAX_EXCLUDE_HOSTS) return out;
+          }
+        }
+        return out;
+      }
+
+      function getThemePalette() {
+        const styles = window.getComputedStyle(document.documentElement);
+        const read = (name, fallback) => (styles.getPropertyValue(name).trim() || fallback);
+        return {
+          text: read("--text", "#e6edf7"),
+          tooltipBg: read("--tooltip-bg", "#0f172a"),
+          tooltipBorder: read("--tooltip-border", "#2b4166"),
+          tooltipText: read("--tooltip-text", "#e6edf7"),
+          tooltipMuted: read("--tooltip-muted", "#8fa3c0"),
+          sankeySrc: read("--sankey-src", "#00d4ff"),
+          sankeySrcBorder: read("--sankey-src-border", "#0ea5e9"),
+          sankeyDst: read("--sankey-dst", "#8b5cf6"),
+          sankeyDstBorder: read("--sankey-dst-border", "#7c3aed"),
+          sankeyIn: read("--sankey-in", "#10b981"),
+          sankeyInBorder: read("--sankey-in-border", "#059669"),
+        };
+      }
+
+      function applyTheme(theme) {
+        const resolved = theme === "light" ? "light" : "dark";
+        state.theme = resolved;
+        document.documentElement.setAttribute("data-theme", resolved);
+        const toggleBtn = $("theme-toggle");
+        if (toggleBtn) {
+          toggleBtn.textContent = resolved === "light" ? "🌙" : "☀️";
+          toggleBtn.title = resolved === "light" ? "Switch to Dark theme" : "Switch to Light theme";
+          toggleBtn.setAttribute("aria-label", toggleBtn.title);
+        }
+      }
+
+      function initTheme() {
+        let saved = "";
+        try {
+          saved = window.localStorage.getItem(THEME_STORAGE_KEY) || "";
+        } catch {
+          saved = "";
+        }
+        if (saved === "light" || saved === "dark") {
+          applyTheme(saved);
+          return;
+        }
+        const prefersLight =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-color-scheme: light)").matches;
+        applyTheme(prefersLight ? "light" : "dark");
+      }
+
+      function toggleTheme() {
+        const next = state.theme === "light" ? "dark" : "light";
+        applyTheme(next);
+        try {
+          window.localStorage.setItem(THEME_STORAGE_KEY, next);
+        } catch {
+          // Ignore storage errors in restricted contexts.
+        }
+        if (state.lastConnections && state.lastConnections.length) {
+          renderSankey(state.lastConnections);
+        }
+        if (state.host && $("host-drawer").classList.contains("open") && state.lastHostSessions.length) {
+          renderHostSankey(state.host, state.lastHostSessions);
+        }
+      }
+
+      function renderExcludeChips() {
+        const box = $("exclude-chips");
+        const clearBtn = $("exclude-clear-btn");
+        if (!state.exclude.length) {
+          box.replaceChildren(el("span", { class: "panel-sub", text: "None" }));
+          clearBtn.style.display = "none";
+          return;
+        }
+        const pills = state.exclude.map((host) => {
+          const btn = el(
+            "button",
+            {
+              type: "button",
+              class: "exclude-pill",
+              title: `Remove exclusion for ${host}`,
+            },
+            el("span", { class: "exclude-x", "aria-hidden": "true", text: "✕" }),
+            el("span", { text: host })
+          );
+          btn.addEventListener("click", () => removeExcludedHost(host));
+          return btn;
+        });
+        box.replaceChildren(...pills);
+        clearBtn.style.display = "inline-flex";
+      }
+
+      function addExcludedHost(rawHost) {
+        const incoming = normalizeExcludeList([rawHost]);
+        if (!incoming.length) return;
+        const merged = normalizeExcludeList([...state.exclude, ...incoming]);
+        if (merged.length === state.exclude.length && merged.every((v, i) => v === state.exclude[i])) {
+          return;
+        }
+        state.exclude = merged;
+        if (state.host && state.exclude.includes(state.host)) {
+          closeHostDrawer();
+        }
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function removeExcludedHost(host) {
+        const next = state.exclude.filter((h) => h !== host);
+        if (next.length === state.exclude.length) return;
+        state.exclude = next;
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function clearExcludedHosts() {
+        if (!state.exclude.length) return;
+        state.exclude = [];
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function portButton(portVal) {
+        const p = String(portVal ?? "?");
+        const btn = el("button", {
+          type: "button",
+          class: "link-port",
+          title: `Search flows for port ${p}`,
+          text: `:${p}`,
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          triggerSearch(p, "");
+        });
+        return btn;
+      }
+
+      function portWithService(portVal) {
+        const p = portVal === null || portVal === undefined || portVal === "" ? "?" : String(portVal);
+        if (p === "?") return el("span", { class: "panel-sub", text: "?" });
+        const svc = WELL_KNOWN_PORTS[p];
+        return el(
+          "span",
+          { class: "host-flow-line", style: "justify-content:flex-end;" },
+          portButton(p),
+          svc ? el("span", { class: "svc-tag", text: svc }) : null
+        );
+      }
+
+      function hostCell(hostLabel, ipAddr, natDst) {
+        const label = String(hostLabel || ipAddr || "?");
+        const ip = String(ipAddr || "").trim();
+        const nat = String(natDst || "").trim();
+        const mainLine = el("div", { class: "host-flow-line" });
+        if (nat) {
+          mainLine.appendChild(
+            el("span", { class: "nat-pill", title: `Correlated from WAN NAT (${nat})` }, "(via\u00a0", hostButton(nat), ")\u00a0→")
+          );
+        }
+        mainLine.appendChild(hostButton(label, ip && ip !== label ? `${label} (${ip})` : label));
+        const wrap = el("div", { class: "host-cell" }, mainLine);
+        if (ip && ip !== label) {
+          wrap.appendChild(el("span", { class: "ip-sub", text: ip }));
+        }
+        return wrap;
+      }
+
+      function isValidIpv4(ip) {
+        const parts = ip.split(".");
+        if (parts.length !== 4) return false;
+        return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+      }
+
+      function isValidIp(ip) {
+        if (!ip || typeof ip !== "string") return false;
+        const trimmed = ip.trim();
+        if (isValidIpv4(trimmed)) return true;
+        return /^[0-9a-fA-F:]{2,45}$/.test(trimmed) && trimmed.includes(":");
+      }
+
+      function isPublicIp(ip) {
+        if (!isValidIp(ip)) return false;
+        const s = ip.trim().toLowerCase();
+        if (isValidIpv4(s)) {
+          const [a, b] = s.split(".").map(Number);
+          if (a === 0 || a === 10 || a === 127) return false;
+          if (a === 100 && b >= 64 && b <= 127) return false;
+          if (a === 169 && b === 254) return false;
+          if (a === 172 && b >= 16 && b <= 31) return false;
+          if (a === 192 && b === 168) return false;
+          if (a >= 224) return false;
+          return true;
+        }
+        if (
+          s === "::" ||
+          s === "::1" ||
+          s.startsWith("fe80:") ||
+          s.startsWith("fc") ||
+          s.startsWith("fd") ||
+          s.startsWith("ff")
+        ) {
+          return false;
+        }
+        return true;
+      }
+
+      function showError(msg) {
+        const banner = $("error-banner");
+        $("error-banner-text").textContent = msg;
+        banner.classList.add("visible");
+      }
+
+      function clearError() {
+        $("error-banner").classList.remove("visible");
+      }
+
+      function readUrlState() {
+        const rawQuery = window.location.search.replace(/^\?/, "");
+        const rawHash = window.location.hash.replace(/^#/, "");
+        const params = new URLSearchParams(rawQuery || (rawHash.includes("=") ? rawHash : ""));
+
+        const validRanges = new Set(["5m", "15m", "1h", "6h", "24h", "7d"]);
+        const validDirs = new Set(["", "down", "up", "lan"]);
+        const validTabs = new Set(["overview", "explorer", "directory"]);
+
+        const r = params.get("range");
+        if (r && validRanges.has(r)) state.range = r;
+
+        const d = params.get("dir");
+        if (d !== null && validDirs.has(d)) state.dir = d;
+
+        const s = params.get("site");
+        if (s !== null) state.site = s.trim();
+
+        const t = params.get("tab");
+        if (t && validTabs.has(t)) state.tab = t;
+
+        const ref = Number(params.get("refresh"));
+        if ([0, 15, 30, 60].includes(ref)) state.refresh = ref;
+
+        const q = params.get("q");
+        if (q) state.q = q;
+
+        const pairDst = params.get("pair");
+        if (pairDst) state.pairDst = pairDst;
+
+        const sortMode = params.get("sort");
+        if (sortMode === "recent" || sortMode === "largest") state.explorerSort = sortMode;
+
+        const host = params.get("host");
+        if (host) state.host = host;
+
+        const excl = params.getAll("exclude");
+        if (excl.length) state.exclude = normalizeExcludeList(excl);
+      }
+
+      function syncUrlState() {
+        const params = new URLSearchParams();
+        if (state.range !== "15m") params.set("range", state.range);
+        if (state.site) params.set("site", state.site);
+        if (state.dir) params.set("dir", state.dir);
+        if (state.exclude.length) params.set("exclude", state.exclude.join(","));
+        if (state.tab !== "overview") params.set("tab", state.tab);
+        if (state.refresh !== 30) params.set("refresh", String(state.refresh));
+        if (state.q) params.set("q", state.q);
+        if (state.pairDst) params.set("pair", state.pairDst);
+        if (state.explorerSort !== "recent") params.set("sort", state.explorerSort);
+        if (state.host) params.set("host", state.host);
+
+        const qs = params.toString();
+        const target = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+        window.history.replaceState(null, "", target);
+      }
+
+      async function apiGet(path, paramsObj = {}) {
+        const qs = new URLSearchParams();
+        for (const [k, v] of Object.entries(paramsObj)) {
+          if (v !== undefined && v !== null) qs.set(k, String(v));
+        }
+        const url = `${path}?${qs.toString()}`;
+        const resp = await fetch(url, { headers: { Accept: "application/json" } });
+        let body = null;
+        try {
+          body = await resp.json();
+        } catch {
+          throw new Error(`HTTP ${resp.status} from ${path}`);
+        }
+        if (!resp.ok) {
+          throw new Error((body && body.error) || `HTTP ${resp.status} from ${path}`);
+        }
+        return body;
+      }
+
+      function syncControlsUi() {
+        document.querySelectorAll("#range-pills .pill").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.range === state.range);
+        });
+        document.querySelectorAll("#dir-pills .pill").forEach((btn) => {
+          btn.classList.toggle("active", (btn.dataset.dir || "") === state.dir);
+        });
+        document.querySelectorAll("#site-pills .pill").forEach((btn) => {
+          btn.classList.toggle("active", (btn.dataset.site || "") === state.site);
+        });
+        document.querySelectorAll(".tab-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.tab === state.tab);
+        });
+        document.querySelectorAll(".view-section").forEach((sec) => {
+          sec.classList.toggle("active", sec.id === `view-${state.tab}`);
+        });
+        document.querySelectorAll("#explorer-sort-toggle .sort-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.sort === state.explorerSort);
+        });
+        $("auto-refresh").value = String(state.refresh);
+        if (document.activeElement !== $("global-search-input")) {
+          $("global-search-input").value = state.q;
+        }
+        if (document.activeElement !== $("explorer-search-input")) {
+          $("explorer-search-input").value = state.q;
+        }
+        renderExcludeChips();
+      }
+
+      function renderSitePills(sites) {
+        const merged = new Set(sites || []);
+        if (state.site) merged.add(state.site);
+        state.knownSites = Array.from(merged).sort();
+
+        const row = $("site-pills");
+        const buttons = [
+          (() => {
+            const b = el("button", { type: "button", class: `pill${state.site === "" ? " active" : ""}`, "data-site": "", text: "All Sites" });
+            b.addEventListener("click", () => selectSite(""));
+            return b;
+          })(),
+        ];
+        for (const s of state.knownSites) {
+          const b = el("button", {
+            type: "button",
+            class: `pill${state.site === s ? " active" : ""}`,
+            "data-site": s,
+            text: s,
+          });
+          b.addEventListener("click", () => selectSite(s));
+          buttons.push(b);
+        }
+        row.replaceChildren(...buttons);
+      }
+
+      function renderStatus(st) {
+        state.lastStatus = st;
+        const backend = st.backend || "loki";
+        const active = Number(st.active_streams || 0);
+        const expected = Number(st.expected_streams || 0);
+        const sites = Array.isArray(st.sites_registered) ? st.sites_registered : [];
+        renderSitePills(sites);
+
+        $("status-pill-text").textContent = `${backend} · ${active}/${expected} streams · ${sites.length} site${sites.length === 1 ? "" : "s"}`;
+        const dot = $("status-dot");
+        dot.classList.remove("warn", "err");
+        if (expected > 0 && active < expected) dot.classList.add("warn");
+
+        $("kpi-backend-name").textContent = backend;
+        $("kpi-streams-val").textContent = `${active}/${expected}`;
+
+        const siteBytes = st.site_bytes || {};
+        const siteList = $("kpi-sites-list");
+        const chips = [];
+        const allSiteKeys = new Set([...sites, ...Object.keys(siteBytes)]);
+        for (const s of Array.from(allSiteKeys).sort()) {
+          const b = el("button", {
+            type: "button",
+            class: "chip",
+            title: `Filter site ${s}`,
+            text: `${s}: ${fmtBytes(siteBytes[s] || 0)}`,
+          });
+          b.addEventListener("click", () => selectSite(state.site === s ? "" : s));
+          chips.push(b);
+        }
+        siteList.replaceChildren(...(chips.length ? chips : [el("span", { text: "No registered sites" })]));
+
+        // Populate expandable stream health strip
+        const ep = st.url || st.loki_url || "";
+        $("stream-strip-meta").textContent = `${backend}${ep ? " @ " + ep : ""} · job=${st.job || "nxtflow"} · range=${st.range || state.range}`;
+        const streams = st.streams || {};
+        const streamCards = Object.entries(streams)
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([k, v]) => el("div", { class: "stream-chip mono" }, el("span", { text: k }), el("strong", { text: fmtBytes(v) })));
+        $("stream-grid").replaceChildren(
+          ...(streamCards.length ? streamCards : [el("span", { class: "panel-sub", text: "No active streams in selected window." })])
+        );
+      }
+
+      function renderSummary(sum) {
+        const win = sum.window || {};
+        $("kpi-window-badge").textContent = `${win.range || state.range}${win.rate_window ? " · " + win.rate_window : ""}`;
+
+        const total = sum.total || {};
+        $("kpi-total-bytes").textContent = fmtBytes(total.bytes || 0);
+        $("kpi-total-avg").textContent = `Avg ${fmtBps(total.bps || 0)}`;
+        $("kpi-total-p95").textContent = `P95 ${fmtBps(total.p95_bps || 0)}`;
+
+        for (const [key, prefix] of [["download", "down"], ["upload", "up"], ["lan", "lan"]]) {
+          const item = sum[key] || {};
+          const share = Number(item.share_pct || 0);
+          $(`kpi-${prefix}-bytes`).textContent = fmtBytes(item.bytes || 0);
+          $(`kpi-${prefix}-share`).textContent = fmtShare(share);
+          $(`kpi-${prefix}-avg`).textContent = `Avg ${fmtBps(item.bps || 0)}`;
+          $(`kpi-${prefix}-p95`).textContent = `P95 ${fmtBps(item.p95_bps || 0)}`;
+          $(`kpi-${prefix}-bar`).style.width = `${Math.max(0, Math.min(100, share))}%`;
+        }
+      }
+
+      function renderTopHosts(containerId, items, barClass) {
+        const container = $(containerId);
+        if (!items || !items.length) {
+          container.replaceChildren(el("div", { class: "empty-state", text: "No traffic recorded in this window." }));
+          return;
+        }
+        const maxBytes = Math.max(...items.map((x) => Number(x.bytes || 0)), 1);
+        const rows = items.map((item, idx) => {
+          const pctWidth = Math.max(2, Math.round((Number(item.bytes || 0) / maxBytes) * 100));
+          return el(
+            "div",
+            { class: "rank-row" },
+            el("div", { class: `rank-bar ${barClass || ""}`, style: `width:${pctWidth}%` }),
+            el("div", { class: "rank-idx", text: String(idx + 1) }),
+            el("div", { class: "rank-name" }, hostButton(item.name)),
+            el("div", { class: "rank-bytes", text: fmtBytes(item.bytes) }),
+            el("div", { class: "rank-share", text: fmtShare(item.share_pct) }),
+            hideHostButton(item.name)
+          );
+        });
+        container.replaceChildren(...rows);
+      }
+
+      function renderTopConnections(items) {
+        const container = $("panel-top-connections");
+        if (!items || !items.length) {
+          container.replaceChildren(el("div", { class: "empty-state", text: "No conversations recorded in this window." }));
+          return;
+        }
+        const maxBytes = Math.max(...items.map((x) => Number(x.bytes || 0)), 1);
+        const rows = items.map((item, idx) => {
+          const pctWidth = Math.max(2, Math.round((Number(item.bytes || 0) / maxBytes) * 100));
+          const inspectBtn = el("button", { type: "button", class: "mini-action", text: "Flows", title: `Search flows ${item.src} -> ${item.dst}` });
+          inspectBtn.addEventListener("click", () => searchConversation(item.src, item.dst));
+          return el(
+            "div",
+            { class: "rank-row" },
+            el("div", { class: "rank-bar conn", style: `width:${pctWidth}%` }),
+            el("div", { class: "rank-idx", text: String(idx + 1) }),
+            el(
+              "div",
+              { class: "rank-name" },
+              hostButton(item.src),
+              hideHostButton(item.src, `Exclude ${item.src}`),
+              el("span", { class: "arrow-sep", text: "→" }),
+              hostButton(item.dst),
+              hideHostButton(item.dst, `Exclude ${item.dst}`),
+              inspectBtn
+            ),
+            el("div", { class: "rank-bytes", text: fmtBytes(item.bytes) }),
+            el("div", { class: "rank-share", text: fmtShare(item.share_pct) })
+          );
+        });
+        container.replaceChildren(...rows);
+      }
+
+      function renderTopPorts(items) {
+        const container = $("panel-top-ports");
+        if (!items || !items.length) {
+          container.replaceChildren(el("div", { class: "empty-state", text: "No destination port traffic recorded." }));
+          return;
+        }
+        const maxBytes = Math.max(...items.map((x) => Number(x.bytes || 0)), 1);
+        const rows = items.map((item, idx) => {
+          const pStr = String(item.port ?? "?");
+          const svc = WELL_KNOWN_PORTS[pStr];
+          const pctWidth = Math.max(2, Math.round((Number(item.bytes || 0) / maxBytes) * 100));
+          return el(
+            "div",
+            { class: "rank-row" },
+            el("div", { class: "rank-bar port", style: `width:${pctWidth}%` }),
+            el("div", { class: "rank-idx", text: String(idx + 1) }),
+            el(
+              "div",
+              { class: "rank-name" },
+              portButton(pStr),
+              svc ? el("span", { class: "svc-tag", text: svc }) : null
+            ),
+            el("div", { class: "rank-bytes", text: fmtBytes(item.bytes) }),
+            el("div", { class: "rank-share", text: fmtShare(item.share_pct) })
+          );
+        });
+        container.replaceChildren(...rows);
+      }
+
+      function renderSankeyFallback(conns) {
+        const box = $("sankey-fallback");
+        if (!conns || !conns.length) {
+          box.replaceChildren(el("div", { class: "empty-state", text: "No flow pairs available for Sankey view." }));
+          return;
+        }
+        const maxBytes = Math.max(...conns.map((x) => Number(x.bytes || 0)), 1);
+        const rows = conns.slice(0, 20).map((c) => {
+          const pct = Math.max(3, Math.round((Number(c.bytes || 0) / maxBytes) * 100));
+          const pairBtn = el("button", { type: "button", class: "mini-action", text: "Search Pair" });
+          pairBtn.addEventListener("click", () => searchConversation(c.src, c.dst));
+          return el(
+            "tr",
+            null,
+            el("td", null, hostButton(c.src)),
+            el("td", { style: "width:34%;" },
+              el("div", { style: "background:var(--bar-track);border-radius:4px;height:8px;overflow:hidden;" },
+                el("div", { style: `width:${pct}%;height:100%;background:linear-gradient(90deg,var(--sankey-src),var(--sankey-dst));` })
+              )
+            ),
+            el("td", null, hostButton(c.dst)),
+            el("td", { class: "num" }, fmtBytes(c.bytes)),
+            el("td", { class: "num" }, fmtShare(c.share_pct)),
+            el("td", { class: "num" }, pairBtn)
+          );
+        });
+        box.replaceChildren(
+          el("table", null,
+            el("thead", null, el("tr", null, el("th", null, "Source"), el("th", null, "Flow Share"), el("th", null, "Destination"), el("th", { class: "num" }, "Bytes"), el("th", { class: "num" }, "Share"), el("th", { class: "num" }, "Flows"))),
+            el("tbody", null, ...rows)
+          )
+        );
+      }
+
+      function renderSankey(conns) {
+        state.lastConnections = conns || [];
+        $("sankey-scope").textContent = `${state.site || "all sites"} · ${state.dir || "all dirs"} · ${state.range}`;
+        const chartDiv = $("sankey-chart");
+        const fallbackDiv = $("sankey-fallback");
+
+        const canUseEcharts = !state.forceTableSankey && typeof window.echarts !== "undefined";
+        if (!canUseEcharts || !conns || !conns.length) {
+          chartDiv.style.display = "none";
+          fallbackDiv.style.display = "block";
+          renderSankeyFallback(conns);
+          return;
+        }
+
+        chartDiv.style.display = "block";
+        fallbackDiv.style.display = "none";
+
+        if (!state.sankeyChart) {
+          state.sankeyChart = window.echarts.init(chartDiv, null, { renderer: "canvas" });
+          state.sankeyChart.on("click", (params) => {
+            if (params.dataType === "node" && params.data && params.data.rawHost) {
+              openHostDrawer(params.data.rawHost, true);
+            } else if (params.dataType === "edge" && params.data && params.data.rawSrc && params.data.rawDst) {
+              searchConversation(params.data.rawSrc, params.data.rawDst);
+            }
+          });
+        }
+
+        // Prefix left/right nodes so bidirectional pairs never create cycles in ECharts Sankey.
+        const topSlice = conns.slice(0, 18).filter((c) => Number(c.bytes || 0) > 0);
+        if (!topSlice.length) {
+          chartDiv.style.display = "none";
+          fallbackDiv.style.display = "block";
+          renderSankeyFallback([]);
+          return;
+        }
+
+        const palette = getThemePalette();
+        const nodeMap = new Map();
+        const linkMap = new Map();
+        for (const item of topSlice) {
+          const src = String(item.src || "?");
+          const dst = String(item.dst || "?");
+          const srcId = `src:${src}`;
+          const dstId = `dst:${dst}`;
+          if (!nodeMap.has(srcId)) {
+            nodeMap.set(srcId, {
+              name: srcId,
+              rawHost: src,
+              depth: 0,
+              itemStyle: { color: palette.sankeySrc, borderColor: palette.sankeySrcBorder },
+            });
+          }
+          if (!nodeMap.has(dstId)) {
+            nodeMap.set(dstId, {
+              name: dstId,
+              rawHost: dst,
+              depth: 1,
+              itemStyle: { color: palette.sankeyDst, borderColor: palette.sankeyDstBorder },
+            });
+          }
+          const linkKey = `${srcId}\0${dstId}`;
+          const existing = linkMap.get(linkKey);
+          const bytesVal = Math.max(1, Number(item.bytes || 0));
+          if (existing) {
+            existing.value += bytesVal;
+            existing.sharePct = Number(existing.sharePct || 0) + Number(item.share_pct || 0);
+          } else {
+            linkMap.set(linkKey, {
+              source: srcId,
+              target: dstId,
+              value: bytesVal,
+              rawSrc: src,
+              rawDst: dst,
+              sharePct: item.share_pct,
+            });
+          }
+        }
+        const links = Array.from(linkMap.values());
+
+        state.sankeyChart.setOption({
+          backgroundColor: "transparent",
+          tooltip: {
+            trigger: "item",
+            backgroundColor: palette.tooltipBg,
+            borderColor: palette.tooltipBorder,
+            textStyle: { color: palette.tooltipText, fontSize: 12 },
+            formatter: (params) => {
+              if (params.dataType === "edge") {
+                const d = params.data;
+                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong> (${escapeHtml(fmtShare(d.sharePct))})<br/><span style="color:${escapeHtml(palette.tooltipMuted)}">Click link to search flows</span>`;
+              }
+              const host = params.data && params.data.rawHost ? params.data.rawHost : params.name;
+              const role = String(params.name || "").startsWith("src:") ? "Source" : "Destination";
+              return `${escapeHtml(role)}: <strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:${escapeHtml(palette.tooltipMuted)}">Click node for Host Deep-Dive</span>`;
+            },
+          },
+          series: [{
+            type: "sankey",
+            left: 16,
+            right: 170,
+            top: 14,
+            bottom: 14,
+            nodeWidth: 14,
+            nodeGap: 10,
+            draggable: false,
+            emphasis: { focus: "adjacency" },
+            data: Array.from(nodeMap.values()),
+            links,
+            lineStyle: {
+              color: "gradient",
+              curveness: 0.45,
+              opacity: 0.42,
+            },
+            label: {
+              color: palette.text,
+              fontFamily: "JetBrains Mono, monospace",
+              fontSize: 11,
+              width: 155,
+              overflow: "truncate",
+              ellipsis: "...",
+              formatter: (p) => (p.data && p.data.rawHost ? p.data.rawHost : p.name),
+            },
+          }],
+        }, true);
+      }
+
+      async function loadOverview() {
+        const common = { range: state.range, site: state.site, dir: state.dir };
+        const excludeVal = state.exclude.length ? state.exclude.join(",") : undefined;
+        const topParams = excludeVal ? { ...common, exclude: excludeVal } : common;
+        const [st, sum, topSrc, topDst, topConn, topPorts] = await Promise.all([
+          apiGet("/api/status", { range: state.range }),
+          apiGet("/api/summary", common),
+          apiGet("/api/top-sources", { ...topParams, limit: 15 }),
+          apiGet("/api/top-destinations", { ...topParams, limit: 15 }),
+          apiGet("/api/top-connections", { ...topParams, limit: 25 }),
+          apiGet("/api/top-ports", { ...topParams, limit: 15 }),
+        ]);
+        renderStatus(st);
+        renderSummary(sum);
+        renderTopHosts("panel-top-sources", topSrc, "");
+        renderTopHosts("panel-top-destinations", topDst, "dst");
+        renderTopConnections(topConn);
+        renderTopPorts(topPorts);
+        renderSankey(topConn);
+      }
+
+      function renderExplorerRows() {
+        const data = state.lastExplorerData || { term: state.q.trim(), total_sampled: 0, flows: [] };
+        const rawFlows = Array.isArray(data.flows) ? data.flows : [];
+        const flows =
+          state.explorerSort === "largest"
+            ? [...rawFlows].sort((a, b) => Number(b.bytes || 0) - Number(a.bytes || 0))
+            : [...rawFlows].sort((a, b) => {
+                const ta = Date.parse(a.ts || a._time || "");
+                const tb = Date.parse(b.ts || b._time || "");
+                if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+                return 0;
+              });
+
+        const scopeLabel = data.term ? `Query "${data.term}"` : "Live flows";
+        const peerLabel = state.pairDst ? ` ↔ "${state.pairDst}"` : "";
+        const siteLabel = state.site ? ` · site:${state.site}` : "";
+        const dirLabel = state.dir ? ` · dir:${state.dir}` : "";
+        const exclLabel = state.exclude.length ? ` · excl:${state.exclude.join(",")}` : "";
+
+        $("explorer-count").textContent = String(flows.length);
+        $("explorer-summary").textContent = `${scopeLabel}${peerLabel}${siteLabel}${dirLabel}${exclLabel} · ${flows.length} shown (${data.total_sampled || 0} sampled in ${state.range})`;
+
+        const tbody = $("explorer-tbody");
+        if (!flows.length) {
+          const desc = data.term ? `for "${data.term}"` : "for current filters";
+          tbody.replaceChildren(
+            el("tr", null, el("td", { colspan: "7", class: "empty-state", text: `No matching flows found ${desc} in last ${state.range}.` }))
+          );
+          return;
+        }
+
+        const rows = flows.map((f) => {
+          const site = String(f.site || "?");
+          const dir = String(f.dir || "");
+          const src = String(f.src_host || f.src_addr || "?");
+          const dst = String(f.dst_host || f.dst_addr || "?");
+          const proto = String(f.proto || "?");
+          const bytes = Number(f.bytes || 0);
+          return el(
+            "tr",
+            null,
+            el("td", null, el("span", { class: "site-badge", text: site })),
+            el("td", null, dir ? el("span", { class: `dir-badge ${dir}`, text: dir }) : el("span", { class: "panel-sub", text: "—" })),
+            el("td", null, hostCell(src, f.src_addr, "")),
+            el("td", null, hostCell(dst, f.dst_addr, f.nat_dst)),
+            el("td", { class: "num" }, portWithService(f.dst_port)),
+            el("td", null, el("span", { class: "proto-badge", text: proto })),
+            el("td", { class: "num" }, fmtBytes(bytes))
+          );
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      async function loadExplorer() {
+        const pairBox = $("pair-filter-pill");
+        if (state.pairDst) {
+          const clr = el("button", { type: "button", class: "mini-action", text: "×" });
+          clr.addEventListener("click", () => {
+            state.pairDst = "";
+            syncUrlState();
+            loadExplorer();
+          });
+          pairBox.style.display = "block";
+          pairBox.replaceChildren(
+            el("span", { class: "kv-tag" }, `Pair filter: ${state.q || "*"} ↔ ${state.pairDst} `, clr)
+          );
+        } else {
+          pairBox.style.display = "none";
+          pairBox.replaceChildren();
+        }
+
+        const searchParams = {
+          q: state.q.trim(),
+          peer: state.pairDst.trim(),
+          dir: state.dir,
+          range: state.range,
+          site: state.site,
+          limit: 50,
+        };
+        if (state.exclude.length) {
+          searchParams.exclude = state.exclude.join(",");
+        }
+        const data = await apiGet("/api/search", searchParams);
+        state.lastExplorerData = data;
+        renderExplorerRows();
+      }
+
+      function renderDirectoryTable() {
+        const filter = $("dir-filter-input").value.trim().toLowerCase();
+        const entries = Object.entries(state.directoryMap || {});
+        const filtered = filter
+          ? entries.filter(([ip, name]) => ip.toLowerCase().includes(filter) || String(name).toLowerCase().includes(filter))
+          : entries;
+
+        $("directory-count").textContent = String(entries.length);
+        $("dir-summary").textContent = `Showing ${filtered.length} of ${entries.length} resolved IP → Hostname entries (${state.range})`;
+
+        const tbody = $("directory-tbody");
+        if (!filtered.length) {
+          tbody.replaceChildren(
+            el("tr", null, el("td", { colspan: "3", class: "empty-state", text: entries.length ? "No directory entries match that filter." : "No IP-to-hostname mappings discovered in this window." }))
+          );
+          return;
+        }
+
+        const rows = filtered.map(([ip, hostname]) => {
+          const btn = el("button", { type: "button", class: "mini-action", text: "Deep-Dive" });
+          btn.addEventListener("click", () => openHostDrawer(hostname || ip, true));
+          return el(
+            "tr",
+            null,
+            el("td", null, hostButton(ip)),
+            el("td", null, hostButton(hostname)),
+            el("td", { class: "num" }, btn)
+          );
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      async function loadDirectory() {
+        const mapping = await apiGet("/api/directory", {
+          range: state.range,
+          site: state.site,
+          limit: 500,
+        });
+        state.directoryMap = mapping || {};
+        renderDirectoryTable();
+      }
+
+      async function refreshAll() {
+        if (state.inflight) return;
+        state.inflight = true;
+        $("btn-refresh").classList.add("spinning");
+        clearError();
+        try {
+          const tasks = [];
+          if (state.tab === "overview") {
+            tasks.push(loadOverview());
+          } else if (state.tab === "explorer") {
+            tasks.push((async () => {
+              const st = await apiGet("/api/status", { range: state.range });
+              renderStatus(st);
+              await loadExplorer();
+            })());
+          } else if (state.tab === "directory") {
+            tasks.push((async () => {
+              const st = await apiGet("/api/status", { range: state.range });
+              renderStatus(st);
+              await loadDirectory();
+            })());
+          }
+          if (state.host && $("host-drawer").classList.contains("open")) {
+            tasks.push(openHostDrawer(state.host, false, true));
+          }
+          await Promise.all(tasks);
+          const now = new Date();
+          $("last-updated").textContent = now.toTimeString().slice(0, 8);
+        } catch (err) {
+          $("status-dot").classList.add("err");
+          showError(err && err.message ? err.message : "Failed to load telemetry from backend.");
+        } finally {
+          state.inflight = false;
+          $("btn-refresh").classList.remove("spinning");
+        }
+      }
+
+      function renderHostSankey(targetHost, sessList) {
+        const chartDiv = $("drawer-sankey-chart");
+        const emptyDiv = $("drawer-sankey-empty");
+        const canUseEcharts = typeof window.echarts !== "undefined";
+        const valid = Array.isArray(sessList) ? sessList.filter((s) => Number(s.bytes || 0) > 0) : [];
+
+        if (!canUseEcharts || !valid.length) {
+          if (state.hostSankeyChart) {
+            state.hostSankeyChart.dispose();
+            state.hostSankeyChart = null;
+          }
+          chartDiv.style.display = "none";
+          emptyDiv.style.display = "block";
+          return;
+        }
+
+        const inbound = new Map();
+        const outbound = new Map();
+        const fallbackPairs = new Map();
+        const targetLower = targetHost.toLowerCase();
+
+        for (const s of valid) {
+          const src = String(s.src || s.src_addr || "?");
+          const dst = String(s.dst || s.dst_addr || "?");
+          const bytes = Math.max(1, Number(s.bytes || 0));
+          const isSrcTarget =
+            src.toLowerCase() === targetLower || String(s.src_addr || "").toLowerCase() === targetLower;
+          const isDstTarget =
+            dst.toLowerCase() === targetLower || String(s.dst_addr || "").toLowerCase() === targetLower;
+
+          if (isDstTarget && !isSrcTarget) {
+            inbound.set(src, (inbound.get(src) || 0) + bytes);
+          } else if (isSrcTarget && !isDstTarget) {
+            outbound.set(dst, (outbound.get(dst) || 0) + bytes);
+          } else if (isSrcTarget && isDstTarget) {
+            inbound.set(src, (inbound.get(src) || 0) + bytes);
+          } else {
+            const key = `${src}\0${dst}`;
+            fallbackPairs.set(key, (fallbackPairs.get(key) || 0) + bytes);
+          }
+        }
+
+        const palette = getThemePalette();
+        const nodeMap = new Map();
+        const links = [];
+        const hubId = `hub:${targetHost}`;
+        const hasHubTraffic = inbound.size > 0 || outbound.size > 0;
+
+        if (hasHubTraffic) {
+          nodeMap.set(hubId, {
+            name: hubId,
+            rawHost: targetHost,
+            depth: inbound.size > 0 ? 1 : 0,
+            itemStyle: { color: palette.sankeySrc, borderColor: palette.sankeySrcBorder },
+          });
+
+          const topIn = Array.from(inbound.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+          for (const [peer, val] of topIn) {
+            const nid = `in:${peer}`;
+            nodeMap.set(nid, {
+              name: nid,
+              rawHost: peer,
+              depth: 0,
+              itemStyle: { color: palette.sankeyIn, borderColor: palette.sankeyInBorder },
+            });
+            links.push({ source: nid, target: hubId, value: val, rawSrc: peer, rawDst: targetHost });
+          }
+
+          const outDepth = inbound.size > 0 ? 2 : 1;
+          const topOut = Array.from(outbound.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+          for (const [peer, val] of topOut) {
+            const nid = `out:${peer}`;
+            nodeMap.set(nid, {
+              name: nid,
+              rawHost: peer,
+              depth: outDepth,
+              itemStyle: { color: palette.sankeyDst, borderColor: palette.sankeyDstBorder },
+            });
+            links.push({ source: hubId, target: nid, value: val, rawSrc: targetHost, rawDst: peer });
+          }
+        } else {
+          const topPairs = Array.from(fallbackPairs.entries()).sort((a, b) => b[1] - a[1]).slice(0, 14);
+          for (const [key, val] of topPairs) {
+            const [src, dst] = key.split("\0");
+            const sid = `in:${src}`;
+            const did = `out:${dst}`;
+            if (!nodeMap.has(sid)) {
+              nodeMap.set(sid, { name: sid, rawHost: src, depth: 0, itemStyle: { color: palette.sankeySrc, borderColor: palette.sankeySrcBorder } });
+            }
+            if (!nodeMap.has(did)) {
+              nodeMap.set(did, { name: did, rawHost: dst, depth: 1, itemStyle: { color: palette.sankeyDst, borderColor: palette.sankeyDstBorder } });
+            }
+            links.push({ source: sid, target: did, value: val, rawSrc: src, rawDst: dst });
+          }
+        }
+
+        if (!links.length) {
+          if (state.hostSankeyChart) {
+            state.hostSankeyChart.dispose();
+            state.hostSankeyChart = null;
+          }
+          chartDiv.style.display = "none";
+          emptyDiv.style.display = "block";
+          return;
+        }
+
+        chartDiv.style.display = "block";
+        emptyDiv.style.display = "none";
+        if (!state.hostSankeyChart) {
+          state.hostSankeyChart = window.echarts.init(chartDiv, null, { renderer: "canvas" });
+          state.hostSankeyChart.on("click", (params) => {
+            if (params.dataType === "node" && params.data && params.data.rawHost) {
+              if (params.data.rawHost !== state.host) {
+                openHostDrawer(params.data.rawHost, true);
+              }
+            } else if (params.dataType === "edge" && params.data && params.data.rawSrc && params.data.rawDst) {
+              searchConversation(params.data.rawSrc, params.data.rawDst);
+            }
+          });
+        } else {
+          state.hostSankeyChart.resize();
+        }
+
+        state.hostSankeyChart.setOption({
+          backgroundColor: "transparent",
+          tooltip: {
+            trigger: "item",
+            backgroundColor: palette.tooltipBg,
+            borderColor: palette.tooltipBorder,
+            textStyle: { color: palette.tooltipText, fontSize: 12 },
+            formatter: (params) => {
+              if (params.dataType === "edge") {
+                const d = params.data;
+                return `${escapeHtml(d.rawSrc)} → ${escapeHtml(d.rawDst)}<br/><strong>${escapeHtml(fmtBytes(d.value))}</strong><br/><span style="color:${escapeHtml(palette.tooltipMuted)}">Click link to filter flows</span>`;
+              }
+              const host = params.data && params.data.rawHost ? params.data.rawHost : params.name;
+              const hint = host === state.host ? "Inspected host" : "Click node to pivot";
+              return `<strong>${escapeHtml(host)}</strong><br/>Total: ${escapeHtml(fmtBytes(params.value))}<br/><span style="color:${escapeHtml(palette.tooltipMuted)}">${escapeHtml(hint)}</span>`;
+            },
+          },
+          series: [{
+            type: "sankey",
+            left: 14,
+            right: 140,
+            top: 12,
+            bottom: 12,
+            nodeWidth: 12,
+            nodeGap: 11,
+            draggable: false,
+            emphasis: { focus: "adjacency" },
+            data: Array.from(nodeMap.values()),
+            links,
+            lineStyle: { color: "gradient", curveness: 0.45, opacity: 0.45 },
+            label: {
+              color: palette.text,
+              fontFamily: "JetBrains Mono, monospace",
+              fontSize: 10.5,
+              width: 126,
+              overflow: "truncate",
+              ellipsis: "...",
+              formatter: (p) => (p.data && p.data.rawHost ? p.data.rawHost : p.name),
+            },
+          }],
+        }, true);
+
+        window.requestAnimationFrame(() => {
+          if (state.hostSankeyChart) state.hostSankeyChart.resize();
+        });
+      }
+
+      async function openHostDrawer(targetHost, pushHistory = false, silent = false) {
+        const cleaned = String(targetHost || "").trim();
+        if (!cleaned) return;
+        if (pushHistory && state.host && state.host !== cleaned) {
+          state.hostHistory.push(state.host);
+        }
+        state.host = cleaned;
+        const reqId = ++state.drawerReqId;
+        syncUrlState();
+
+        $("drawer-back-btn").style.display = state.hostHistory.length ? "inline-flex" : "none";
+        $("drawer-host-title").textContent = cleaned;
+        const exclBtn = $("drawer-exclude-btn");
+        if (exclBtn) {
+          const isExcluded = state.exclude.includes(cleaned);
+          exclBtn.textContent = isExcluded ? `✓ Excluded (${cleaned})` : `Exclude ${cleaned}`;
+          exclBtn.title = isExcluded ? `${cleaned} is excluded` : `Exclude ${cleaned} from dashboard views`;
+        }
+
+        if (!silent) {
+          $("drawer-host-meta").textContent = `Range: ${state.range} · Site: ${state.site || "all"} · Loading...`;
+          $("drawer-flows").textContent = "—";
+          $("drawer-bytes").textContent = "—";
+          $("drawer-sites").replaceChildren();
+          $("drawer-dirs").replaceChildren();
+          $("drawer-ips-count").textContent = "0 IPs";
+          $("drawer-ips").replaceChildren(el("span", { class: "panel-sub", text: "Loading observed IPs..." }));
+          $("drawer-sankey-chart").style.display = "none";
+          $("drawer-sankey-empty").style.display = "none";
+          $("drawer-peers").replaceChildren(el("div", { class: "empty-state", text: "Loading peers..." }));
+          $("drawer-ports").replaceChildren(el("div", { class: "empty-state", text: "Loading ports..." }));
+          $("drawer-sessions-tbody").replaceChildren(
+            el("tr", null, el("td", { colspan: "7", class: "empty-state", text: "Loading active sessions..." }))
+          );
+        }
+
+        $("drawer-backdrop").classList.add("open");
+        $("host-drawer").classList.add("open");
+        $("host-drawer").setAttribute("aria-hidden", "false");
+
+        try {
+          const [hostData, sessions] = await Promise.all([
+            apiGet("/api/host", { target: cleaned, range: state.range, site: state.site }),
+            apiGet("/api/sessions", { target: cleaned, range: state.range, site: state.site, limit: 50 }),
+          ]);
+          if (reqId !== state.drawerReqId || state.host !== cleaned) return;
+
+          const hostBytes = Number(hostData.bytes || 0);
+          $("drawer-host-meta").textContent = `Range: ${state.range} · Site: ${state.site || "all"}`;
+          $("drawer-flows").textContent = String(hostData.flows || 0);
+          $("drawer-bytes").textContent = fmtBytes(hostBytes);
+
+          const siteTags = Object.entries(hostData.sites || {}).map(([k, v]) =>
+            el("span", { class: "kv-tag", text: `${k}: ${v}` })
+          );
+          $("drawer-sites").replaceChildren(...(siteTags.length ? siteTags : [el("span", { class: "panel-sub", text: "—" })]));
+
+          const dirTags = Object.entries(hostData.direction || {}).map(([k, v]) =>
+            el("span", { class: `dir-badge ${k}`, text: `${k}: ${v}` })
+          );
+          $("drawer-dirs").replaceChildren(...(dirTags.length ? dirTags : [el("span", { class: "panel-sub", text: "—" })]));
+
+          // Observed IP addresses
+          const ips = Array.isArray(hostData.ips) ? hostData.ips : [];
+          $("drawer-ips-count").textContent = `${ips.length} IP${ips.length === 1 ? "" : "s"}`;
+          if (!ips.length) {
+            $("drawer-ips").replaceChildren(
+              el("span", { class: "panel-sub", text: "No IP addresses recorded in this window." })
+            );
+          } else {
+            const ipChips = ips
+              .map((entry) => {
+                const ipStr = String(entry && entry.ip ? entry.ip : "").trim();
+                if (!isValidIp(ipStr)) return null;
+                const ipBtn = el("button", {
+                  type: "button",
+                  class: "ip-chip-btn",
+                  title: `Search flows for ${ipStr}`,
+                  text: ipStr,
+                });
+                ipBtn.addEventListener("click", () => triggerSearch(ipStr, ""));
+                const chip = el(
+                  "span",
+                  { class: "ip-chip" },
+                  ipBtn,
+                  el("span", { class: "panel-sub", text: fmtBytes(entry.bytes || 0) })
+                );
+                if (isPublicIp(ipStr)) {
+                  chip.appendChild(
+                    el("a", {
+                      class: "ip-ext-link",
+                      href: `https://ipinfo.io/${encodeURIComponent(ipStr)}`,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      title: `Lookup ${ipStr} ASN/owner on ipinfo.io`,
+                      text: "ipinfo ↗",
+                    })
+                  );
+                }
+                return chip;
+              })
+              .filter(Boolean);
+            $("drawer-ips").replaceChildren(
+              ...(ipChips.length ? ipChips : [el("span", { class: "panel-sub", text: "No valid IP addresses recorded." })])
+            );
+          }
+
+          // Host Traffic Flow Sankey
+          const sessList = Array.isArray(sessions) ? sessions : [];
+          state.lastHostSessions = sessList;
+          renderHostSankey(cleaned, sessList);
+
+          // Top peers
+          const peers = Array.isArray(hostData.top_peers) ? hostData.top_peers : [];
+          if (!peers.length) {
+            $("drawer-peers").replaceChildren(el("div", { class: "empty-state", text: "No peers recorded." }));
+          } else {
+            const maxPeer = Math.max(...peers.map((p) => Number(p.bytes || 0)), 1);
+            $("drawer-peers").replaceChildren(
+              ...peers.map((p, idx) => {
+                const pBytes = Number(p.bytes || 0);
+                const w = Math.max(3, Math.round((pBytes / maxPeer) * 100));
+                const share = hostBytes > 0 ? fmtShare((pBytes / hostBytes) * 100) : "";
+                return el(
+                  "div",
+                  { class: "rank-row" },
+                  el("div", { class: "rank-bar", style: `width:${w}%` }),
+                  el("div", { class: "rank-idx", text: String(idx + 1) }),
+                  el("div", { class: "rank-name" }, hostButton(p.name)),
+                  el("div", { class: "rank-bytes", text: fmtBytes(pBytes) }),
+                  el("div", { class: "rank-share", text: share })
+                );
+              })
+            );
+          }
+
+          // Top ports
+          const ports = Array.isArray(hostData.top_ports) ? hostData.top_ports : [];
+          if (!ports.length) {
+            $("drawer-ports").replaceChildren(el("div", { class: "empty-state", text: "No ports recorded." }));
+          } else {
+            const maxPort = Math.max(...ports.map((p) => Number(p.bytes || 0)), 1);
+            $("drawer-ports").replaceChildren(
+              ...ports.map((p, idx) => {
+                const pBytes = Number(p.bytes || 0);
+                const w = Math.max(3, Math.round((pBytes / maxPort) * 100));
+                const share = hostBytes > 0 ? fmtShare((pBytes / hostBytes) * 100) : "";
+                const pStr = String(p.port ?? "?");
+                const svc = WELL_KNOWN_PORTS[pStr];
+                return el(
+                  "div",
+                  { class: "rank-row" },
+                  el("div", { class: "rank-bar port", style: `width:${w}%` }),
+                  el("div", { class: "rank-idx", text: String(idx + 1) }),
+                  el("div", { class: "rank-name" }, portButton(pStr), svc ? el("span", { class: "svc-tag", text: svc }) : null),
+                  el("div", { class: "rank-bytes", text: fmtBytes(pBytes) }),
+                  el("div", { class: "rank-share", text: share })
+                );
+              })
+            );
+          }
+
+          // Active 5-tuple sessions
+          $("drawer-sessions-count").textContent = `${sessList.length} session${sessList.length === 1 ? "" : "s"}`;
+          if (!sessList.length) {
+            $("drawer-sessions-tbody").replaceChildren(
+              el("tr", null, el("td", { colspan: "7", class: "empty-state", text: "No active 5-tuple sessions in this window." }))
+            );
+          } else {
+            $("drawer-sessions-tbody").replaceChildren(
+              ...sessList.map((s) =>
+                el(
+                  "tr",
+                  null,
+                  el("td", null, el("span", { class: "site-badge", text: s.site || "?" })),
+                  el("td", null, hostCell(s.src || "?", s.src_addr, "")),
+                  el("td", null, hostCell(s.dst || "?", s.dst_addr, s.nat_dst)),
+                  el("td", { class: "num" }, portWithService(s.port)),
+                  el("td", null, el("span", { class: "proto-badge", text: s.proto || "?" })),
+                  el("td", { class: "num" }, String(s.flows ?? 0)),
+                  el("td", { class: "num" }, fmtBytes(s.bytes || 0))
+                )
+              )
+            );
+          }
+        } catch (err) {
+          showError(err && err.message ? err.message : `Failed to load host profile for ${cleaned}`);
+        }
+      }
+
+      function closeHostDrawer() {
+        state.host = "";
+        state.hostHistory = [];
+        state.lastHostSessions = [];
+        state.drawerReqId++;
+        syncUrlState();
+        if (state.hostSankeyChart) {
+          state.hostSankeyChart.dispose();
+          state.hostSankeyChart = null;
+        }
+        $("drawer-backdrop").classList.remove("open");
+        $("host-drawer").classList.remove("open");
+        $("host-drawer").setAttribute("aria-hidden", "true");
+      }
+
+      function selectSite(site) {
+        state.site = site;
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function selectDir(dir) {
+        state.dir = dir;
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function selectRange(range) {
+        state.range = range;
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function switchTab(tab) {
+        state.tab = tab;
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function triggerSearch(term, pairDst) {
+        state.q = String(term || "").trim();
+        state.pairDst = String(pairDst || "").trim();
+        state.tab = "explorer";
+        closeHostDrawer();
+        syncControlsUi();
+        syncUrlState();
+        refreshAll();
+      }
+
+      function searchConversation(src, dst) {
+        triggerSearch(src, dst);
+      }
+
+      function resetAutoRefresh() {
+        if (state.refreshTimer) {
+          clearInterval(state.refreshTimer);
+          state.refreshTimer = null;
+        }
+        if (state.refresh > 0) {
+          state.refreshTimer = setInterval(refreshAll, state.refresh * 1000);
+        }
+      }
+
+      function bindEvents() {
+        document.querySelectorAll("#range-pills .pill").forEach((btn) => {
+          btn.addEventListener("click", () => selectRange(btn.dataset.range));
+        });
+        document.querySelectorAll("#dir-pills .pill").forEach((btn) => {
+          btn.addEventListener("click", () => selectDir(btn.dataset.dir || ""));
+        });
+        document.querySelectorAll(".tab-btn").forEach((btn) => {
+          btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+        });
+
+        $("kpi-card-down").addEventListener("click", () => selectDir(state.dir === "down" ? "" : "down"));
+        $("kpi-card-up").addEventListener("click", () => selectDir(state.dir === "up" ? "" : "up"));
+        $("kpi-card-lan").addEventListener("click", () => selectDir(state.dir === "lan" ? "" : "lan"));
+
+        $("btn-refresh").addEventListener("click", refreshAll);
+        $("theme-toggle").addEventListener("click", toggleTheme);
+        $("exclude-form").addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const inp = $("exclude-input");
+          const val = inp.value.trim();
+          if (val) {
+            inp.value = "";
+            addExcludedHost(val);
+          }
+        });
+        $("exclude-clear-btn").addEventListener("click", clearExcludedHosts);
+        $("auto-refresh").addEventListener("change", (ev) => {
+          state.refresh = Number(ev.target.value) || 0;
+          syncUrlState();
+          resetAutoRefresh();
+        });
+
+        $("backend-pill").addEventListener("click", () => {
+          $("stream-strip").classList.toggle("visible");
+        });
+
+        $("error-dismiss").addEventListener("click", clearError);
+
+        $("btn-sankey-mode").addEventListener("click", () => {
+          state.forceTableSankey = !state.forceTableSankey;
+          $("btn-sankey-mode").textContent = state.forceTableSankey ? "Sankey View" : "Table View";
+          renderSankey(state.lastConnections);
+        });
+
+        let searchDebounce = null;
+        $("global-search-input").addEventListener("input", () => {
+          clearTimeout(searchDebounce);
+          const val = $("global-search-input").value.trim();
+          if (val.length >= 2) {
+            searchDebounce = setTimeout(() => triggerSearch(val, ""), 350);
+          }
+        });
+
+        $("global-search-form").addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          clearTimeout(searchDebounce);
+          triggerSearch($("global-search-input").value, "");
+        });
+
+        $("explorer-search-form").addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          triggerSearch($("explorer-search-input").value, state.pairDst);
+        });
+
+        $("explorer-search-input").addEventListener("search", () => {
+          const val = $("explorer-search-input").value.trim();
+          if (val !== state.q) {
+            triggerSearch(val, state.pairDst);
+          }
+        });
+
+        document.querySelectorAll("#explorer-sort-toggle .sort-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mode = btn.dataset.sort === "largest" ? "largest" : "recent";
+            state.explorerSort = mode;
+            syncControlsUi();
+            syncUrlState();
+            if (state.lastExplorerData) renderExplorerRows();
+          });
+        });
+
+        document.querySelectorAll(".chip[data-quick]").forEach((btn) => {
+          btn.addEventListener("click", () => triggerSearch(btn.dataset.quick, ""));
+        });
+
+        $("dir-filter-input").addEventListener("input", renderDirectoryTable);
+
+        $("drawer-close-btn").addEventListener("click", closeHostDrawer);
+        $("drawer-backdrop").addEventListener("click", closeHostDrawer);
+        $("drawer-back-btn").addEventListener("click", () => {
+          const prev = state.hostHistory.pop();
+          if (prev) openHostDrawer(prev, false);
+        });
+        $("drawer-search-btn").addEventListener("click", () => {
+          if (state.host) triggerSearch(state.host, "");
+        });
+        $("drawer-exclude-btn").addEventListener("click", () => {
+          if (state.host) addExcludedHost(state.host);
+        });
+
+        $("brand-reset").addEventListener("click", (ev) => {
+          ev.preventDefault();
+          state.site = "";
+          state.dir = "";
+          state.exclude = [];
+          state.q = "";
+          state.pairDst = "";
+          state.explorerSort = "recent";
+          state.tab = "overview";
+          closeHostDrawer();
+          syncControlsUi();
+          syncUrlState();
+          refreshAll();
+        });
+
+        document.addEventListener("keydown", (ev) => {
+          if (ev.key === "Escape" && $("host-drawer").classList.contains("open")) {
+            closeHostDrawer();
+          }
+        });
+
+        window.addEventListener("resize", () => {
+          if (state.sankeyChart) state.sankeyChart.resize();
+          if (state.hostSankeyChart) state.hostSankeyChart.resize();
+        });
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        initTheme();
+        readUrlState();
+        bindEvents();
+        syncControlsUi();
+        resetAutoRefresh();
+        refreshAll();
+        if (state.host) {
+          openHostDrawer(state.host, false);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

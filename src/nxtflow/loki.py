@@ -5,16 +5,29 @@ from __future__ import annotations
 import base64
 import http.client
 import json
-import math
 import ssl
 import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
+from nxtflow.backends import (
+    BackendError,
+    aggregate_host_flows,
+    aggregate_sessions,
+    build_directory_map,
+    build_ssl_context,
+    extract_matrix_series,
+    extract_metric_results,
+    filter_excluded_flows,
+    merge_excluded_hosts,
+    percentile_95,
+    rate_window_and_step,
+    safe_int,
+)
 from nxtflow.config import (
     NxtflowConfig,
     escape_logql_backtick,
@@ -22,85 +35,25 @@ from nxtflow.config import (
     load_config,
     parse_range_seconds,
     sanitize_logql_regex,
+    sanitize_url_for_display,
     validate_dir,
+    validate_header_value,
     validate_range,
 )
 
 
-class LokiError(RuntimeError):
+class LokiError(BackendError):
     """Raised when Loki returns an error or cannot be reached."""
 
 
-def _safe_int(val: Any, default: int = 0) -> int:
-    if isinstance(val, bool) or val is None:
-        return default
-    try:
-        num = float(val)
-    except (TypeError, ValueError, OverflowError):
-        return default
-    if not math.isfinite(num):
-        return default
-    return int(num)
+_safe_int = safe_int
+_percentile_95 = percentile_95
+_rate_window_and_step = rate_window_and_step
+_extract_metric_results = extract_metric_results
 
 
 def _build_ssl_context(tls_verify: bool | str) -> ssl.SSLContext:
-    try:
-        if tls_verify is False:
-            return ssl._create_unverified_context()
-        if isinstance(tls_verify, str):
-            return ssl.create_default_context(cafile=tls_verify)
-        return ssl.create_default_context()
-    except (OSError, ssl.SSLError) as exc:
-        raise LokiError(f"Invalid TLS configuration ({tls_verify!r}): {exc}") from exc
-
-
-def _percentile_95(values: list[float]) -> float:
-    if not values:
-        return 0.0
-    s = sorted(values)
-    idx = min(len(s) - 1, int(0.95 * (len(s) - 1) + 0.5))
-    return s[idx]
-
-
-def _rate_window_and_step(range_str: str) -> tuple[str, str]:
-    secs = parse_range_seconds(range_str)
-    if secs <= 900:
-        return "1m", "15s"
-    if secs <= 3600:
-        return "2m", "30s"
-    if secs <= 21600:
-        return "2m", "60s"
-    if secs <= 86400:
-        return "5m", "5m"
-    if secs <= 604800:
-        return "15m", "15m"
-    return "1h", "1h"
-
-
-def _extract_metric_results(data: dict[str, Any]) -> list[dict[str, Any]]:
-    data_block = data.get("data") if isinstance(data, dict) else None
-    results = data_block.get("result") if isinstance(data_block, dict) else None
-    if not isinstance(results, list):
-        return []
-    out = []
-    for item in results:
-        if not isinstance(item, dict):
-            continue
-        raw_labels = item.get("metric")
-        labels = raw_labels if isinstance(raw_labels, dict) else {}
-        raw_val = item.get("value")
-        if isinstance(raw_val, (list, tuple)) and len(raw_val) > 1:
-            try:
-                value = float(raw_val[1])
-                if not math.isfinite(value):
-                    value = 0.0
-            except (TypeError, ValueError, OverflowError):
-                value = 0.0
-        else:
-            value = 0.0
-        out.append({"labels": labels, "value": value})
-    out.sort(key=lambda x: x["value"], reverse=True)
-    return out
+    return build_ssl_context(tls_verify, error_cls=LokiError)
 
 
 class LokiClient:
@@ -113,12 +66,15 @@ class LokiClient:
     def _build_headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
         if self.config.loki_token:
-            headers["Authorization"] = f"Bearer {self.config.loki_token}"
+            tok = validate_header_value(self.config.loki_token, "loki_token")
+            headers["Authorization"] = f"Bearer {tok}"
         elif self.config.loki_user or self.config.loki_password:
-            creds = f"{self.config.loki_user}:{self.config.loki_password}".encode()
+            usr = validate_header_value(self.config.loki_user, "loki_user")
+            pwd = validate_header_value(self.config.loki_password, "loki_password")
+            creds = f"{usr}:{pwd}".encode()
             headers["Authorization"] = f"Basic {base64.b64encode(creds).decode('ascii')}"
         if self.config.loki_tenant_id:
-            headers["X-Scope-OrgID"] = self.config.loki_tenant_id
+            headers["X-Scope-OrgID"] = validate_header_value(self.config.loki_tenant_id, "loki_tenant_id")
         return headers
 
     def request(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -157,7 +113,8 @@ class LokiClient:
                 ValueError,
             ) as exc:
                 if not self.config.kube_context:
-                    raise LokiError(f"Loki request failed ({self.config.loki_url}): {exc}") from exc
+                    safe_url = sanitize_url_for_display(self.config.loki_url)
+                    raise LokiError(f"Loki request failed ({safe_url}): {exc}") from exc
 
         cluster_url = f"{self.config.cluster_loki_url}{suffix}"
         req_payload = json.dumps({"url": cluster_url, "headers": headers})
@@ -206,7 +163,10 @@ class LokiClient:
 
     def check_readiness(self) -> list[str]:
         """Verify Loki API reachability using /loki/api/v1/label/site/values (never /ready)."""
-        resp = self.request("/loki/api/v1/label/site/values")
+        resp = self.request(
+            "/loki/api/v1/label/site/values",
+            {"query": f"{{{self._job_matcher()}}}"},
+        )
         data = resp.get("data", [])
         return [str(s) for s in data] if isinstance(data, list) else []
 
@@ -294,11 +254,33 @@ class LokiClient:
                 clauses.append(f'| {field} != `{safe}`')
         return " ".join(clauses)
 
-    def _total_bits(self, sel: str, range_str: str = "5m", time_ts: int | None = None) -> float:
-        expr = (
-            f'sum(sum_over_time({{{self._job_matcher()}, {sel}}} '
-            f'| json flow_bytes="bytes" | unwrap flow_bytes [{range_str}])) * 8'
-        )
+    def _excluded_pair_filters(self, excluded: Sequence[str]) -> str:
+        clauses: list[str] = []
+        for host in excluded:
+            safe = escape_logql_backtick(host)
+            if safe:
+                clauses.append(f'| src_host != `{safe}` | dst_host != `{safe}`')
+        return " ".join(clauses)
+
+    def _total_bits(
+        self,
+        sel: str,
+        range_str: str = "5m",
+        time_ts: int | None = None,
+        excluded: Sequence[str] | None = None,
+    ) -> float:
+        pair_filters = self._excluded_pair_filters(excluded or ())
+        if pair_filters:
+            expr = (
+                f'sum(sum_over_time({{{self._job_matcher()}, {sel}}} '
+                f'| json flow_bytes="bytes", src_host="src_host", dst_host="dst_host" '
+                f'{pair_filters} | unwrap flow_bytes [{range_str}])) * 8'
+            )
+        else:
+            expr = (
+                f'sum(sum_over_time({{{self._job_matcher()}, {sel}}} '
+                f'| json flow_bytes="bytes" | unwrap flow_bytes [{range_str}])) * 8'
+            )
         res = _extract_metric_results(self.query(expr, time_ts=time_ts))
         return res[0]["value"] if res else 0.0
 
@@ -321,7 +303,7 @@ class LokiClient:
             site_totals[s] = site_totals.get(s, 0.0) + val
             streams[f"{s}/{d}"] = val
         return {
-            "loki_url": self.config.loki_url,
+            "loki_url": sanitize_url_for_display(self.config.loki_url),
             "job": self.config.job,
             "sites_registered": sites,
             "active_streams": len(streams),
@@ -366,28 +348,7 @@ class LokiClient:
                 f'| json flow_bytes="bytes" | unwrap flow_bytes [{win}])) * 8'
             )
             rate_data = self.range_query(rate_expr, range_str, step, end_ts=end_ts)
-            rate_vals: list[float] = []
-            rate_block = rate_data.get("data") if isinstance(rate_data, dict) else None
-            rate_results = rate_block.get("result") if isinstance(rate_block, dict) else None
-            if isinstance(rate_results, list):
-                for series in rate_results:
-                    if not isinstance(series, dict):
-                        continue
-                    series_values = series.get("values")
-                    if not isinstance(series_values, list):
-                        continue
-                    for entry in series_values:
-                        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
-                            continue
-                        ts, val = entry[0], entry[1]
-                        try:
-                            v = float(val)
-                        except (TypeError, ValueError, OverflowError):
-                            continue
-                        if not math.isfinite(v):
-                            continue
-                        rate_vals.append(v)
-                        total_series[ts] = total_series.get(ts, 0.0) + v
+            rate_vals = extract_matrix_series(rate_data, total_series=total_series)
             results[label] = {
                 "bytes": total_bytes,
                 "bps": total_bytes / range_s * 8,
@@ -438,6 +399,7 @@ class LokiClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         if field not in ("src_host", "dst_host"):
             raise ValueError(f"Unsupported top field {field!r}")
@@ -445,14 +407,24 @@ class LokiClient:
         n = max(1, int(n))
         sel = self._stream_selector(dir_val, site_val)
         end_ts = int(time.time())
-        filters = self._excluded_host_filters(field)
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded)
+        other_field = "dst_host" if field == "src_host" else "src_host"
+        json_fields = (
+            f'flow_bytes="bytes", {field}="{field}", {other_field}="{other_field}"'
+            if pair_filters
+            else f'flow_bytes="bytes", {field}="{field}"'
+        )
+        filters = f"| {field} != `` {pair_filters}".strip()
         expr = (
             f'sort_desc(topk({n}, sum by ({field}) (sum_over_time({{{self._job_matcher()}, {sel}}} '
-            f'| json flow_bytes="bytes", {field}="{field}" {filters} '
+            f'| json {json_fields} {filters} '
             f'| unwrap flow_bytes [{range_str}])))) * 8'
         )
         results = _extract_metric_results(self.query(expr, time_ts=end_ts))
-        total_bits = self._total_bits(sel, range_str, time_ts=end_ts) or sum(r["value"] for r in results)
+        total_bits = self._total_bits(sel, range_str, time_ts=end_ts, excluded=excluded) or sum(
+            r["value"] for r in results
+        )
         return [
             {
                 "name": r["labels"].get(field, "?"),
@@ -469,20 +441,24 @@ class LokiClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
         sel = self._stream_selector(dir_val, site_val)
         end_ts = int(time.time())
-        src_filters = self._excluded_host_filters("src_host")
-        dst_filters = self._excluded_host_filters("dst_host")
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded)
+        filters = f"| src_host != `` | dst_host != `` {pair_filters}".strip()
         expr = (
             f'sort_desc(topk({n}, sum by (src_host, dst_host) (sum_over_time({{{self._job_matcher()}, {sel}}} '
             f'| json flow_bytes="bytes", src_host="src_host", dst_host="dst_host" '
-            f'{src_filters} {dst_filters} | unwrap flow_bytes [{range_str}])))) * 8'
+            f'{filters} | unwrap flow_bytes [{range_str}])))) * 8'
         )
         results = _extract_metric_results(self.query(expr, time_ts=end_ts))
-        total_bits = self._total_bits(sel, range_str, time_ts=end_ts) or sum(r["value"] for r in results)
+        total_bits = self._total_bits(sel, range_str, time_ts=end_ts, excluded=excluded) or sum(
+            r["value"] for r in results
+        )
         return [
             {
                 "src": r["labels"].get("src_host", "?"),
@@ -500,16 +476,25 @@ class LokiClient:
         range_str: str = "5m",
         dir_val: str | None = None,
         site_val: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
         sel = self._stream_selector(dir_val, site_val)
         end_ts = int(time.time())
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        pair_filters = self._excluded_pair_filters(excluded)
+        json_fields = (
+            'flow_bytes="bytes", dst_port="dst_port", src_host="src_host", dst_host="dst_host"'
+            if pair_filters
+            else 'flow_bytes="bytes", dst_port="dst_port"'
+        )
+        excl_clause = f" {pair_filters}" if pair_filters else ""
         # Bound to <10000 ports (.{1,4}) so high ephemeral return ports do not trip Loki's 5000-series query limit.
         expr = (
             f'sort_desc(topk({n}, sum by (dst_port) (sum_over_time({{{self._job_matcher()}, {sel}}} '
-            f'| json flow_bytes="bytes", dst_port="dst_port" '
-            f'| dst_port =~ `.{{1,4}}` | __error__=`` | unwrap flow_bytes [{range_str}])))) * 8'
+            f'| json {json_fields} '
+            f'| dst_port =~ `.{{1,4}}`{excl_clause} | __error__=`` | unwrap flow_bytes [{range_str}])))) * 8'
         )
         results = _extract_metric_results(self.query(expr, time_ts=end_ts))
         total_bits = sum(r["value"] for r in results)
@@ -532,48 +517,8 @@ class LokiClient:
         range_str = validate_range(range_str)
         safe_name = sanitize_logql_regex(name)
         sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}` | json', range_str, 500)
-        if not lines:
-            return None
-        dirs: Counter[str] = Counter()
-        sites: Counter[str] = Counter()
-        total_bytes = 0
-        peers: Counter[str] = Counter()
-        ports: Counter[Any] = Counter()
-        needle = name.strip().lower()
-        for line in lines:
-            dirs[str(line.get("dir") or "?")] += 1
-            sites[str(line.get("site") or "?")] += 1
-            b = _safe_int(line.get("bytes"), 0)
-            total_bytes += b
-            src = str(line.get("src_host") or "")
-            dst = str(line.get("dst_host") or "")
-            src_addr = str(line.get("src_addr") or "")
-            if needle in src.lower() or needle in src_addr.lower():
-                peer = dst
-            else:
-                peer = src
-            if peer:
-                peers[peer] += b
-            raw_port = line.get("dst_port")
-            if raw_port is None or raw_port == "":
-                port_key: int | str = "?"
-            elif isinstance(raw_port, (int, str)) and not isinstance(raw_port, bool):
-                port_key = raw_port
-            elif isinstance(raw_port, float) and math.isfinite(raw_port):
-                port_key = int(raw_port) if raw_port.is_integer() else str(raw_port)
-            else:
-                port_key = str(raw_port)
-            ports[port_key] += b
-        return {
-            "host": name,
-            "flows": len(lines),
-            "bytes": total_bytes,
-            "direction": dict(dirs),
-            "sites": dict(sites),
-            "top_peers": [{"name": k, "bytes": v} for k, v in peers.most_common(10)],
-            "top_ports": [{"port": k, "bytes": v} for k, v in ports.most_common(10)],
-        }
+        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}`', range_str, 500)
+        return aggregate_host_flows(name, lines)
 
     def get_sessions_data(
         self,
@@ -586,48 +531,36 @@ class LokiClient:
         limit = max(1, int(limit))
         safe_name = sanitize_logql_regex(name)
         sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}` | json', range_str, 1000)
-        if not lines:
-            return []
-        sessions: Counter[tuple[str, str, str, str, str]] = Counter()
-        session_bytes: Counter[tuple[str, str, str, str, str]] = Counter()
-        for line in lines:
-            raw_port = line.get("dst_port")
-            key = (
-                str(line.get("site") or "?"),
-                str(line.get("src_host") or ""),
-                str(line.get("dst_host") or ""),
-                "" if raw_port is None else str(raw_port),
-                str(line.get("proto") or ""),
-            )
-            sessions[key] += 1
-            session_bytes[key] += _safe_int(line.get("bytes"), 0)
-        sorted_sessions = sorted(session_bytes.items(), key=lambda x: x[1], reverse=True)
-        return [
-            {
-                "site": k[0],
-                "src": k[1],
-                "dst": k[2],
-                "port": k[3],
-                "proto": k[4],
-                "flows": sessions[k],
-                "bytes": b,
-            }
-            for k, b in sorted_sessions[:limit]
-        ]
+        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_name}`', range_str, 1000)
+        return aggregate_sessions(lines, limit=limit)
 
     def get_search_data(
         self,
-        term: str,
+        term: str = "",
         range_str: str = "5m",
         n: int = 20,
         site_val: str | None = None,
+        dir_val: str | None = None,
+        peer_term: str | None = None,
+        exclude_hosts: Sequence[str] | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         range_str = validate_range(range_str)
         n = max(1, int(n))
-        safe_term = sanitize_logql_regex(term)
-        sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} |~ `{safe_term}` | json', range_str, 500)
+        sel = self._stream_selector(dir_val, site_val)
+        expr = f"{{{self._job_matcher()}, {sel}}}"
+        cleaned_term = str(term or "").strip()
+        if cleaned_term:
+            expr += f" |~ `{sanitize_logql_regex(cleaned_term)}`"
+        cleaned_peer = str(peer_term or "").strip()
+        if cleaned_peer:
+            expr += f" |~ `{sanitize_logql_regex(cleaned_peer)}`"
+        excluded = merge_excluded_hosts(self.config.excluded_hosts, exclude_hosts)
+        for host in excluded:
+            if escape_logql_backtick(host).strip():
+                safe_host = sanitize_logql_regex(host)
+                expr += f' !~ `"(?:src|dst)_host"\\s*:\\s*"{safe_host}"`'
+        lines = self.log_query(expr, range_str, max(500, n))
+        lines = filter_excluded_flows(lines, excluded)
         return len(lines), lines[:n]
 
     def get_directory_data(
@@ -639,12 +572,5 @@ class LokiClient:
         range_str = validate_range(range_str)
         limit = max(1, int(limit))
         sel = self._stream_selector(None, site_val)
-        lines = self.log_query(f'{{{self._job_matcher()}, {sel}}} | json', range_str, limit)
-        mapping: dict[str, str] = {}
-        for line in lines:
-            for addr_key, host_key in (("src_addr", "src_host"), ("dst_addr", "dst_host")):
-                addr = str(line.get(addr_key) or "").strip()
-                host = str(line.get(host_key) or "").strip()
-                if addr and host and addr != host:
-                    mapping[addr] = host
-        return dict(sorted(mapping.items(), key=lambda item: (item[1], item[0])))
+        lines = self.log_query(f"{{{self._job_matcher()}, {sel}}}", range_str, limit)
+        return build_directory_map(lines)

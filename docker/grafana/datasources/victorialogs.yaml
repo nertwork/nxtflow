@@ -1,0 +1,20 @@
+apiVersion: 1
+
+datasources:
+  - name: VictoriaLogs
+    type: victoriametrics-logs-datasource
+    uid: victorialogs
+    access: proxy
+    url: "__VICTORIALOGS_URL__"
+    isDefault: false
+    editable: true
+    jsonData:
+      maxLines: 1000
+
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true

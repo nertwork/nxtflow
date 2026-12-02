@@ -11,6 +11,19 @@
         }
       }
     },
+    "storage": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "loki",
+            "victorialogs",
+            "clickhouse"
+          ]
+        }
+      }
+    },
     "collector": {
       "type": "object",
       "properties": {
@@ -108,6 +121,27 @@
     "enricher": {
       "type": "object",
       "properties": {
+        "classification": {
+          "type": "object",
+          "properties": {
+            "natCorrelation": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "ttlSeconds": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "maxEntries": {
+                  "type": "integer",
+                  "minimum": 100
+                }
+              }
+            }
+          }
+        },
         "sampling": {
           "type": "object",
           "properties": {
@@ -130,6 +164,72 @@
                 "alloy",
                 "file"
               ]
+            },
+            "victorialogs": {
+              "type": "object",
+              "properties": {
+                "batchMaxEntries": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "batchMaxWaitSeconds": {
+                  "type": "number",
+                  "minimum": 0.1
+                },
+                "ringBufferMaxFlows": {
+                  "type": "integer",
+                  "minimum": 100
+                },
+                "maxRetries": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "initialBackoffSeconds": {
+                  "type": "number",
+                  "minimum": 0.05
+                },
+                "maxBackoffSeconds": {
+                  "type": "number",
+                  "minimum": 0.1
+                },
+                "timeoutSeconds": {
+                  "type": "number",
+                  "minimum": 0.5
+                }
+              }
+            },
+            "clickhouse": {
+              "type": "object",
+              "properties": {
+                "batchMaxEntries": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "batchMaxWaitSeconds": {
+                  "type": "number",
+                  "minimum": 0.1
+                },
+                "ringBufferMaxFlows": {
+                  "type": "integer",
+                  "minimum": 100
+                },
+                "maxRetries": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "initialBackoffSeconds": {
+                  "type": "number",
+                  "minimum": 0.05
+                },
+                "maxBackoffSeconds": {
+                  "type": "number",
+                  "minimum": 0.1
+                },
+                "timeoutSeconds": {
+                  "type": "number",
+                  "minimum": 0.5
+                }
+              }
             }
           }
         }
@@ -159,6 +259,55 @@
         },
         "statelessHttp": {
           "type": "boolean"
+        },
+        "extraVolumes": {
+          "type": "array"
+        },
+        "extraVolumeMounts": {
+          "type": "array"
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
         },
         "extraVolumes": {
           "type": "array"
@@ -206,6 +355,23 @@
         },
         "externalPrometheusUrl": {
           "type": "string"
+        },
+        "datasourceUids": {
+          "type": "object",
+          "properties": {
+            "loki": {
+              "type": "string"
+            },
+            "victorialogs": {
+              "type": "string"
+            },
+            "clickhouse": {
+              "type": "string"
+            },
+            "prometheus": {
+              "type": "string"
+            }
+          }
         },
         "sidecar": {
           "type": "object",
@@ -311,6 +477,296 @@
         }
       }
     },
+    "externalVictoriaLogs": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "insecureSkipVerify": {
+              "type": "boolean"
+            },
+            "caFile": {
+              "type": "string"
+            },
+            "existingCaConfigMap": {
+              "type": "string"
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string"
+            },
+            "bearerToken": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "",
+                "basic",
+                "bearer"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "externalClickHouse": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "ttlDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "autoCreateTable": {
+          "type": "boolean"
+        },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "insecureSkipVerify": {
+              "type": "boolean"
+            },
+            "caFile": {
+              "type": "string"
+            },
+            "existingCaConfigMap": {
+              "type": "string"
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "username": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "victorialogs": {
+      "type": "object",
+      "properties": {
+        "retentionPeriod": {
+          "type": "string",
+          "minLength": 1
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "string",
+              "minLength": 1
+            },
+            "storageClassName": {
+              "type": "string"
+            }
+          }
+        },
+        "podSecurityContext": {
+          "type": "object",
+          "properties": {
+            "runAsNonRoot": {
+              "type": "boolean"
+            },
+            "runAsUser": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "runAsGroup": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fsGroup": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "seccompProfile": {
+              "type": "object"
+            }
+          }
+        },
+        "securityContext": {
+          "type": "object",
+          "properties": {
+            "allowPrivilegeEscalation": {
+              "type": "boolean"
+            },
+            "readOnlyRootFilesystem": {
+              "type": "boolean"
+            },
+            "capabilities": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "clickhouse": {
+      "type": "object",
+      "properties": {
+        "database": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "ttlDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "autoCreateTable": {
+          "type": "boolean"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "httpPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "nativePort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "string",
+              "minLength": 1
+            },
+            "storageClassName": {
+              "type": "string"
+            }
+          }
+        },
+        "podSecurityContext": {
+          "type": "object",
+          "properties": {
+            "runAsNonRoot": {
+              "type": "boolean"
+            },
+            "runAsUser": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "runAsGroup": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fsGroup": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "seccompProfile": {
+              "type": "object"
+            }
+          }
+        },
+        "securityContext": {
+          "type": "object",
+          "properties": {
+            "allowPrivilegeEscalation": {
+              "type": "boolean"
+            },
+            "readOnlyRootFilesystem": {
+              "type": "boolean"
+            },
+            "capabilities": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
     "bundled": {
       "type": "object",
       "properties": {
@@ -318,7 +774,32 @@
           "type": "object",
           "properties": {
             "enabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "victorialogs": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "clickhouse": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           }
         },

@@ -495,6 +495,8 @@ def test_http_ingest_loki_push_retry_and_metrics() -> None:
                 "nxtflow_bytes_total",
                 "nxtflow_loki_push_requests_total",
                 "nxtflow_loki_push_errors_total",
+                "nxtflow_backend_push_requests_total",
+                "nxtflow_backend_push_errors_total",
                 "nxtflow_dropped_flows_total",
                 "nxtflow_rdns_cache_hits_total",
                 "nxtflow_rdns_cache_misses_total",
@@ -503,6 +505,8 @@ def test_http_ingest_loki_push_retry_and_metrics() -> None:
                 "nxtflow_netbox_sync_errors_total",
             ):
                 assert expected in metrics_body, f"Missing metric {expected}"
+            assert 'nxtflow_backend_push_requests_total{backend="loki",status="2xx"}' in metrics_body
+            assert 'nxtflow_backend_push_errors_total{backend="loki"} 1.0' in metrics_body
         finally:
             pipeline.stop()
     finally:
@@ -1633,3 +1637,542 @@ shipper:
     ):
         assert enr_app.main(["--config", str(full_yaml)]) == 2
         assert "Error starting enricher pipeline" in capsys.readouterr().err
+
+
+def test_timestamp_clamping_shipper_thread_resilience_and_header_validation(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from nxtflow.enricher.app import _format_ch_dt64_ms, _format_rfc3339_ns
+
+    # CRITICAL #1: ts_ns clamped to ClickHouse DateTime64(3) bounds [0, 2299-12-31T23:59:59.999Z]
+    assert _format_ch_dt64_ms(-10**12) == "1970-01-01 00:00:00.000"
+    assert _format_rfc3339_ns(-10**12) == "1970-01-01T00:00:00.000000000Z"
+    assert _format_ch_dt64_ms(10**22) == "2299-12-31 23:59:59.999"
+    assert _format_rfc3339_ns(10**22) == "2299-12-31T23:59:59.999000000Z"
+
+    # MEDIUM #5: EnricherConfig rejects CR/LF/NUL in header-bound config values
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        EnricherConfig(loki_bearer_token="tok\r\nX: 1")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        EnricherConfig(netbox_token="nb\x00tok")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        EnricherConfig(victorialogs_account_id="1\n2")
+
+    # CRITICAL #1: LokiShipper._run() catches unexpected exceptions without killing shipper thread
+    out_file = tmp_path / "resilient.jsonl"
+    cfg = EnricherConfig(
+        http_enabled=False,
+        rdns_enabled=False,
+        shipper_mode="file",
+        shipper_backend="loki",
+        shipper_file_path=str(out_file),
+        batch_max_entries=1,
+        batch_max_wait_seconds=0.02,
+    )
+    metrics = EnricherMetrics()
+    shipper = LokiShipper(cfg, metrics)
+    orig_ship = shipper._ship_batch
+    attempts = [0]
+    second_done = threading.Event()
+
+    def flaky_ship(batch: list[tuple[int, dict[str, object], str]]) -> None:
+        attempts[0] += 1
+        if attempts[0] == 1:
+            raise ValueError("simulated formatting crash")
+        orig_ship(batch)
+        second_done.set()
+
+    with patch.object(shipper, "_ship_batch", side_effect=flaky_ship):
+        shipper.start()
+        try:
+            shipper.enqueue(1700000000_000000000, {"src_addr": "10.0.0.1", "dst_addr": "1.1.1.1", "bytes": 10})
+            deadline = time.monotonic() + 2.0
+            while attempts[0] < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            assert shipper._thread is not None and shipper._thread.is_alive()
+
+            shipper.enqueue(1700000001_000000000, {"src_addr": "10.0.0.2", "dst_addr": "1.1.1.1", "bytes": 20})
+            assert second_done.wait(timeout=2.0)
+        finally:
+            shipper.stop(flush=False)
+
+    rendered = metrics.render().decode("utf-8")
+    assert "nxtflow_dropped_flows_total 1.0" in rendered
+    assert 'nxtflow_backend_push_errors_total{backend="file"} 1.0' in rendered
+    assert out_file.is_file() and "10.0.0.2" in out_file.read_text(encoding="utf-8")
+
+
+def test_nat_reverse_correlation_batch_ttl_eviction_and_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg_path = tmp_path / "nat-enricher.yaml"
+    cfg_path.write_text(
+        """
+collector:
+  site: home1
+ingest:
+  http:
+    enabled: false
+metrics:
+  listenAddr: 127.0.0.1:0
+classification:
+  localCidrs: ["172.28.0.0/16"]
+  wanIps: ["47.154.50.48"]
+  natCorrelation:
+    enabled: true
+    ttlSeconds: 300
+    maxEntries: 500
+resolution:
+  rdns:
+    enabled: false
+  staticHosts:
+    172.28.255.8: pxbu01
+    172.28.255.9: nas
+    47.154.50.48: wan-frontier
+    149.137.136.9: backblaze
+shipper:
+  mode: file
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("NXTFLOW_NAT_CORRELATION_ENABLED", raising=False)
+    cfg = load_enricher_config(config_file=cfg_path)
+    assert cfg.nat_correlation_enabled is True
+    assert cfg.nat_ttl_seconds == 300.0
+    assert cfg.nat_max_entries == 500
+
+    monkeypatch.setenv("NXTFLOW_NAT_CORRELATION_ENABLED", "false")
+    assert load_enricher_config(config_file=cfg_path).nat_correlation_enabled is False
+    monkeypatch.delenv("NXTFLOW_NAT_CORRELATION_ENABLED", raising=False)
+
+    out_file = tmp_path / "nat-out.jsonl"
+    cfg.shipper_file_path = str(out_file)
+    pipeline = EnricherPipeline(cfg)
+    try:
+        assert pipeline.is_local_ip("47.154.50.48") is True
+        assert pipeline.is_private_local_ip("47.154.50.48") is False
+        assert pipeline.is_private_local_ip("172.28.255.8") is True
+        assert pipeline.is_private_local_ip("149.137.136.9") is False
+
+        # Batch where inbound WAN download arrives BEFORE matching outbound flow
+        accepted, errors = pipeline.ingest_records(
+            [
+                {
+                    "src_addr": "149.137.136.9",
+                    "dst_addr": "47.154.50.48",
+                    "src_port": 443,
+                    "dst_port": 57532,
+                    "proto": 6,
+                    "bytes": 1000000,
+                    "packets": 800,
+                },
+                {
+                    "src_addr": "172.28.255.8",
+                    "dst_addr": "149.137.136.9",
+                    "src_port": 57532,
+                    "dst_port": 443,
+                    "proto": 6,
+                    "bytes": 64000,
+                    "packets": 400,
+                },
+                # Unmatched unsolicited inbound WAN flow -> stays wan-frontier, no nat_dst
+                {
+                    "src_addr": "198.51.100.99",
+                    "dst_addr": "47.154.50.48",
+                    "src_port": 443,
+                    "dst_port": 12345,
+                    "proto": 6,
+                    "bytes": 500,
+                    "packets": 2,
+                },
+                # Explicit post_nat_dst_addr from GoFlow2 takes precedence
+                {
+                    "src_addr": "198.51.100.55",
+                    "dst_addr": "47.154.50.48",
+                    "post_nat_dst_addr": "172.28.255.9",
+                    "src_port": 443,
+                    "dst_port": 44444,
+                    "proto": 6,
+                    "bytes": 2500,
+                    "packets": 5,
+                },
+            ]
+        )
+        assert (accepted, errors) == (4, 0)
+        pipeline.flush()
+
+        shipped = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(shipped) == 4
+
+        inbound_corr = shipped[0]
+        assert inbound_corr["dst_addr"] == "172.28.255.8"
+        assert inbound_corr["dst_host"] == "pxbu01"
+        assert inbound_corr["nat_dst"] == "wan-frontier"
+        assert inbound_corr["dir"] == "down"
+
+        outbound = shipped[1]
+        assert outbound["src_addr"] == "172.28.255.8"
+        assert outbound["src_host"] == "pxbu01"
+        assert outbound["dir"] == "up"
+        assert "nat_dst" not in outbound
+
+        unmatched = shipped[2]
+        assert unmatched["dst_addr"] == "47.154.50.48"
+        assert unmatched["dst_host"] == "wan-frontier"
+        assert unmatched["dir"] == "down"
+        assert "nat_dst" not in unmatched
+
+        explicit_nat = shipped[3]
+        assert explicit_nat["dst_addr"] == "172.28.255.9"
+        assert explicit_nat["dst_host"] == "nas"
+        assert explicit_nat["nat_dst"] == "wan-frontier"
+        assert explicit_nat["dir"] == "down"
+
+        metrics_text = pipeline.metrics.render().decode("utf-8")
+        assert "nxtflow_nat_correlated_flows_total 2.0" in metrics_text
+    finally:
+        pipeline.stop()
+
+    # TTL expiry and max_entries eviction
+    ttl_cfg = EnricherConfig(
+        http_enabled=False,
+        rdns_enabled=False,
+        local_cidrs=["172.28.0.0/16"],
+        wan_ips=["47.154.50.48"],
+        static_hosts={"172.28.255.8": "pxbu01", "47.154.50.48": "wan-frontier"},
+        nat_ttl_seconds=0.05,
+        nat_max_entries=1,
+    )
+    p_ttl = EnricherPipeline(ttl_cfg)
+    try:
+        p_ttl.enrich_flow(
+            {
+                "src_addr": "172.28.255.8",
+                "dst_addr": "149.137.136.9",
+                "src_port": 50001,
+                "dst_port": 443,
+                "proto": "TCP",
+                "bytes": 100,
+                "packets": 1,
+            }
+        )
+        time.sleep(0.08)
+        expired_in = p_ttl.enrich_flow(
+            {
+                "src_addr": "149.137.136.9",
+                "dst_addr": "47.154.50.48",
+                "src_port": 443,
+                "dst_port": 50001,
+                "proto": "TCP",
+                "bytes": 200,
+                "packets": 1,
+            }
+        )
+        assert expired_in is not None
+        assert expired_in["dst_addr"] == "47.154.50.48"
+        assert "nat_dst" not in expired_in
+
+        # Max entries = 1 evicts older flow
+        p_ttl.cfg.nat_ttl_seconds = 60.0
+        p_ttl.enrich_flow(
+            {
+                "src_addr": "172.28.255.8",
+                "dst_addr": "1.1.1.1",
+                "src_port": 51001,
+                "dst_port": 443,
+                "proto": "TCP",
+                "bytes": 100,
+                "packets": 1,
+            }
+        )
+        p_ttl.enrich_flow(
+            {
+                "src_addr": "172.28.255.8",
+                "dst_addr": "8.8.8.8",
+                "src_port": 51002,
+                "dst_port": 443,
+                "proto": "TCP",
+                "bytes": 100,
+                "packets": 1,
+            }
+        )
+        evicted_in = p_ttl.enrich_flow(
+            {
+                "src_addr": "1.1.1.1",
+                "dst_addr": "47.154.50.48",
+                "src_port": 443,
+                "dst_port": 51001,
+                "proto": "TCP",
+                "bytes": 200,
+                "packets": 1,
+            }
+        )
+        assert evicted_in is not None
+        assert evicted_in["dst_addr"] == "47.154.50.48"
+    finally:
+        p_ttl.stop()
+
+    # Disabled nat_correlation_enabled leaves WAN dst untouched
+    off_cfg = EnricherConfig(
+        http_enabled=False,
+        rdns_enabled=False,
+        local_cidrs=["172.28.0.0/16"],
+        wan_ips=["47.154.50.48"],
+        static_hosts={"172.28.255.8": "pxbu01", "47.154.50.48": "wan-frontier"},
+        nat_correlation_enabled=False,
+    )
+    p_off = EnricherPipeline(off_cfg)
+    try:
+        p_off.ingest_records(
+            [
+                {
+                    "src_addr": "172.28.255.8",
+                    "dst_addr": "149.137.136.9",
+                    "src_port": 57532,
+                    "dst_port": 443,
+                    "proto": 6,
+                    "bytes": 100,
+                    "packets": 1,
+                },
+                {
+                    "src_addr": "149.137.136.9",
+                    "dst_addr": "47.154.50.48",
+                    "src_port": 443,
+                    "dst_port": 57532,
+                    "proto": 6,
+                    "bytes": 500,
+                    "packets": 2,
+                },
+            ]
+        )
+        res = p_off.enrich_flow(
+            {
+                "src_addr": "149.137.136.9",
+                "dst_addr": "47.154.50.48",
+                "src_port": 443,
+                "dst_port": 57532,
+                "proto": 6,
+                "bytes": 500,
+                "packets": 2,
+            }
+        )
+        assert res is not None
+        assert res["dst_addr"] == "47.154.50.48"
+        assert "nat_dst" not in res
+    finally:
+        p_off.stop()
+
+
+def test_file_tailer_partial_jsonl_lines_and_excluded_flows_no_drops(tmp_path: Path) -> None:
+    raw_file = tmp_path / "raw.jsonl"
+    raw_file.write_text("", encoding="utf-8")
+    pos_file = tmp_path / "pos.json"
+    out_file = tmp_path / "out.jsonl"
+
+    cfg = EnricherConfig(
+        http_enabled=False,
+        rdns_enabled=False,
+        file_enabled=True,
+        file_path=str(raw_file),
+        file_poll_interval=0.02,
+        file_position_file=str(pos_file),
+        excluded_hosts=["multicast", "link-local"],
+        shipper_mode="file",
+        shipper_file_path=str(out_file),
+        batch_max_entries=1,
+        batch_max_wait_seconds=0.02,
+    )
+    pipeline = EnricherPipeline(cfg)
+    pipeline.start()
+    try:
+        # Write partial JSONL fragment without trailing newline
+        with raw_file.open("a", encoding="utf-8") as fh:
+            fh.write('{"src_addr":"10.0.0.10","dst_addr":')
+            fh.flush()
+
+        time.sleep(0.08)
+        assert "nxtflow_dropped_flows_total 0.0" in pipeline.metrics.render().decode("utf-8")
+
+        # Complete the line, add blank line, zero-byte flow, and excluded multicast flow
+        with raw_file.open("a", encoding="utf-8") as fh:
+            fh.write('"1.1.1.1","bytes":0,"packets":1,"proto":"UDP","src_port":50000,"dst_port":53}\n\n')
+            fh.write('{"src_addr":"10.0.0.10","dst_addr":"224.0.0.251","bytes":128,"packets":1,"proto":"UDP"}\n')
+            fh.flush()
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if out_file.is_file() and "10.0.0.10" in out_file.read_text(encoding="utf-8"):
+                break
+            time.sleep(0.02)
+
+        assert out_file.is_file()
+        shipped = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(shipped) == 1
+        assert shipped[0]["src_addr"] == "10.0.0.10"
+        assert shipped[0]["dst_addr"] == "1.1.1.1"
+        assert "nxtflow_dropped_flows_total 0.0" in pipeline.metrics.render().decode("utf-8")
+    finally:
+        pipeline.stop()
+
+
+def test_file_tailer_batches_in_before_out_in_single_poll_for_nat_correlation(tmp_path: Path) -> None:
+    raw_file = tmp_path / "raw.jsonl"
+    pos_file = tmp_path / "pos.json"
+    out_file = tmp_path / "out.jsonl"
+
+    raw_file.write_text(
+        json.dumps(
+            {
+                "src_addr": "149.137.136.9",
+                "dst_addr": "47.154.50.48",
+                "src_port": 443,
+                "dst_port": 53698,
+                "proto": 6,
+                "bytes": 11291,
+                "packets": 12,
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "src_addr": "172.28.255.8",
+                "dst_addr": "149.137.136.9",
+                "src_port": 53698,
+                "dst_port": 443,
+                "proto": 6,
+                "bytes": 1024,
+                "packets": 6,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = EnricherConfig(
+        http_enabled=False,
+        metrics_listen_addr="127.0.0.1:0",
+        rdns_enabled=False,
+        file_enabled=True,
+        file_path=str(raw_file),
+        file_poll_interval=0.02,
+        file_position_file=str(pos_file),
+        local_cidrs=["172.28.0.0/16"],
+        wan_ips=["47.154.50.48"],
+        static_hosts={
+            "172.28.255.8": "pxbu01",
+            "47.154.50.48": "wan-frontier",
+            "149.137.136.9": "backblaze",
+        },
+        shipper_mode="file",
+        shipper_file_path=str(out_file),
+        batch_max_entries=10,
+        batch_max_wait_seconds=0.02,
+    )
+    pipeline = EnricherPipeline(cfg)
+    pipeline.start()
+    try:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if out_file.is_file() and len(out_file.read_text(encoding="utf-8").splitlines()) >= 2:
+                break
+            time.sleep(0.02)
+
+        assert out_file.is_file()
+        shipped = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(shipped) == 2
+
+        inbound = shipped[0]
+        assert inbound["src_addr"] == "149.137.136.9"
+        assert inbound["dst_addr"] == "172.28.255.8"
+        assert inbound["dst_host"] == "pxbu01"
+        assert inbound["nat_dst"] == "wan-frontier"
+        assert inbound["dir"] == "down"
+
+        outbound = shipped[1]
+        assert outbound["src_addr"] == "172.28.255.8"
+        assert outbound["dir"] == "up"
+        assert "nat_dst" not in outbound
+        assert "nxtflow_nat_correlated_flows_total 1.0" in pipeline.metrics.render().decode("utf-8")
+    finally:
+        pipeline.stop()
+
+
+def test_shipper_flush_recorrelates_buffered_inbound_wan_flow_after_delayed_outbound(tmp_path: Path) -> None:
+    out_file = tmp_path / "delayed-nat-out.jsonl"
+    cfg = EnricherConfig(
+        http_enabled=False,
+        metrics_listen_addr="127.0.0.1:0",
+        rdns_enabled=False,
+        local_cidrs=["172.28.0.0/16"],
+        wan_ips=["47.154.50.48"],
+        static_hosts={
+            "172.28.255.8": "pxbu01",
+            "47.154.50.48": "wan-frontier",
+            "149.137.137.254": "backblaze",
+        },
+        shipper_mode="file",
+        shipper_file_path=str(out_file),
+        batch_max_entries=100,
+        batch_max_wait_seconds=1.0,
+    )
+    pipeline = EnricherPipeline(cfg)
+    try:
+        # Poll cycle 1: inbound WAN flow arrives BEFORE outbound flow -> initially unmatched
+        acc1, err1 = pipeline.ingest_records(
+            [
+                {
+                    "src_addr": "149.137.137.254",
+                    "dst_addr": "47.154.50.48",
+                    "src_port": 443,
+                    "dst_port": 58460,
+                    "proto": 6,
+                    "bytes": 141336030,
+                    "packets": 95000,
+                }
+            ]
+        )
+        assert (acc1, err1) == (1, 0)
+        assert "nxtflow_nat_correlated_flows_total 0.0" in pipeline.metrics.render().decode("utf-8")
+
+        # Poll cycle 2 (separate ingest_records call): matching outbound arrives while IN is buffered
+        acc2, err2 = pipeline.ingest_records(
+            [
+                {
+                    "src_addr": "172.28.255.8",
+                    "dst_addr": "149.137.137.254",
+                    "src_port": 58460,
+                    "dst_port": 443,
+                    "proto": 6,
+                    "bytes": 4096,
+                    "packets": 64,
+                }
+            ]
+        )
+        assert (acc2, err2) == (1, 0)
+
+        # Shipping flushes buffer and re-correlates buffered IN before serializing/writing
+        pipeline.shipper.flush()
+
+        shipped = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(shipped) == 2
+
+        inbound = shipped[0]
+        assert inbound["src_addr"] == "149.137.137.254"
+        assert inbound["dst_addr"] == "172.28.255.8"
+        assert inbound["dst_host"] == "pxbu01"
+        assert inbound["nat_dst"] == "wan-frontier"
+        assert inbound["dir"] == "down"
+
+        outbound = shipped[1]
+        assert outbound["src_addr"] == "172.28.255.8"
+        assert outbound["dir"] == "up"
+        assert "nat_dst" not in outbound
+        assert "nxtflow_nat_correlated_flows_total 1.0" in pipeline.metrics.render().decode("utf-8")
+
+        # Idempotent / guard checks on recorrelate_record
+        assert pipeline.recorrelate_record(inbound) is False
+        assert pipeline.recorrelate_record(outbound) is False
+    finally:
+        pipeline.stop()

@@ -756,3 +756,280 @@ timeout_seconds: 0.01
         validate_range(123)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="cannot be empty"):
         sanitize_logql_regex("   ` ")
+
+
+def test_cli_backend_flag_victorialogs_and_clickhouse(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class _BackendHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            if parsed.path == "/select/logsql/field_values":
+                payload: dict[str, object] = {"values": [{"value": "edge-a", "hits": 5}]}
+            elif parsed.path == "/select/logsql/stats_query":
+                q = urllib.parse.parse_qs(raw).get("query", [""])[0]
+                if "stats by (site, dir)" in q:
+                    res = [{"metric": {"site": "edge-a", "dir": "down"}, "value": [1700000000, "2048"]}]
+                elif "stats by (dst_port)" in q:
+                    res = [
+                        {"metric": {"dst_port": "443"}, "value": [1700000000, "1000"]},
+                        {"metric": {"dst_port": "51820"}, "value": [1700000000, "500"]},
+                    ]
+                else:
+                    res = [{"metric": {}, "value": [1700000000, "1024"]}]
+                payload = {"status": "success", "data": {"resultType": "vector", "result": res}}
+            elif "SELECT DISTINCT site" in raw:
+                payload = {"data": [{"site": "edge-a"}], "rows": 1}
+            elif "SELECT site, dir, sum(bytes)" in raw:
+                payload = {"data": [{"site": "edge-a", "dir": "down", "total_bytes": "2048"}], "rows": 1}
+            elif "SELECT site, sum(bytes)" in raw:
+                payload = {"data": [{"site": "edge-a", "total_bytes": "1024"}], "rows": 1}
+            elif "toStartOfInterval" in raw:
+                payload = {"data": [{"bucket": "2026-01-01 00:00:00", "bps": 1000.0}], "rows": 1}
+            else:
+                payload = {"data": [{"total_bytes": "1024"}], "rows": 1}
+
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _BackendHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+        monkeypatch.setenv("NXTFLOW_VICTORIALOGS_URL", base_url)
+        assert main(["status", "--backend", "victorialogs"]) == 0
+        assert f"victorialogs={base_url}" in capsys.readouterr().out
+        assert main(["top-ports", "--backend", "victorialogs", "--json"]) == 0
+        ports = json.loads(capsys.readouterr().out)
+        assert [p["port"] for p in ports] == ["443", "51820"]
+
+        monkeypatch.setenv("NXTFLOW_CLICKHOUSE_URL", base_url)
+        assert main(["status", "--backend", "clickhouse"]) == 0
+        assert f"clickhouse={base_url}" in capsys.readouterr().out
+        assert main(["summary", "--backend", "clickhouse", "--json"]) == 0
+        summary = json.loads(capsys.readouterr().out)
+        assert summary["download"]["bytes"] == 1024.0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    monkeypatch.setenv("NXTFLOW_BACKEND", "badbackend")
+    assert main(["status", "--json"]) == 2
+    assert "Invalid backend" in capsys.readouterr().err
+
+
+def test_url_sanitization_and_header_injection_guards() -> None:
+    from nxtflow.config import NxtflowConfig, sanitize_url_for_display
+
+    assert sanitize_url_for_display("https://alice:redactme@ch.example.com:8443/db?a=1") == (
+        "https://ch.example.com:8443/db?a=1"
+    )
+    assert sanitize_url_for_display("https://alice:p@ss@[::1]:8443/") == "https://[::1]:8443/"
+    assert sanitize_url_for_display("http://localhost:3100") == "http://localhost:3100"
+    assert sanitize_url_for_display("") == ""
+    assert sanitize_url_for_display(None) == ""
+
+    cfg = NxtflowConfig(
+        loki_url="https://alice:redactme@loki.example.com:3100",
+        cluster_loki_url="http://bob:redact2@cluster.local:3100",
+    )
+    redacted = cfg.redacted_dict()
+    assert redacted["loki_url"] == "https://loki.example.com:3100"
+    assert redacted["cluster_loki_url"] == "http://cluster.local:3100"
+
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        NxtflowConfig(loki_token="tok\nX-Evil: 1")
+    with pytest.raises(ValueError, match="CR, LF, and NUL"):
+        NxtflowConfig(loki_tenant_id="tenant\x00id")
+
+    err_client = LokiClient(NxtflowConfig(loki_url="http://alice:redactme@127.0.0.1:1"))
+    with pytest.raises(LokiError) as exc_info:
+        err_client.check_readiness()
+    assert "redactme" not in str(exc_info.value)
+    assert "http://127.0.0.1:1" in str(exc_info.value)
+
+
+def test_loki_log_queries_omit_json_and_support_search_and_ips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nxtflow.backends import aggregate_sessions
+    from nxtflow.config import NxtflowConfig
+
+    with _MockLokiServer() as srv:
+        client = LokiClient(NxtflowConfig(loki_url=srv.url, job="customflow"))
+
+        assert client.check_readiness() == ["edge-a", "edge-b"]
+        assert srv.queries[-1] == '{job="customflow"}'
+
+        host = client.get_host_data("web-1")
+        assert host is not None
+        assert host["ips"] == [{"ip": "192.168.1.10", "bytes": 1024}]
+        assert "| json" not in srv.queries[-1]
+
+        sessions = client.get_sessions_data("web-1")
+        assert sessions[0]["src_addr"] == "192.168.1.10"
+        assert sessions[0]["dst_addr"] == "1.1.1.1"
+        assert "| json" not in srv.queries[-1]
+
+        directory = client.get_directory_data()
+        assert directory == {"1.1.1.1": "cloudflare-dns", "192.168.1.10": "web-1"}
+        assert "| json" not in srv.queries[-1]
+
+        total, rows = client.get_search_data("", range_str="15m", n=10, site_val="edge-a", dir_val="lan")
+        assert total == 1 and len(rows) == 1
+        q_empty = srv.queries[-1]
+        assert "| json" not in q_empty
+        assert "|~" not in q_empty
+        assert 'dir="lan"' in q_empty
+        assert 'site="edge-a"' in q_empty
+
+        total2, rows2 = client.get_search_data("web-1", dir_val="up", peer_term="cloudflare")
+        assert total2 == 1 and len(rows2) == 1
+        q_pair = srv.queries[-1]
+        assert "| json" not in q_pair
+        assert 'dir="up"' in q_pair
+        assert q_pair.count("|~") == 2
+        assert "cloudflare" in q_pair
+
+        with pytest.raises(ValueError, match="Invalid direction"):
+            client.get_search_data("web-1", dir_val="sideways")
+
+    # Verify aggregate_sessions preserves nat_dst when present
+    nat_sessions = aggregate_sessions(
+        [
+            {
+                "site": "home1",
+                "src_host": "backblaze",
+                "dst_host": "pxbu01",
+                "src_addr": "149.137.136.9",
+                "dst_addr": "172.28.255.8",
+                "nat_dst": "wan-frontier",
+                "dst_port": 57532,
+                "proto": "TCP",
+                "bytes": 4096,
+            }
+        ]
+    )
+    assert nat_sessions[0]["src_addr"] == "149.137.136.9"
+    assert nat_sessions[0]["dst_addr"] == "172.28.255.8"
+    assert nat_sessions[0]["nat_dst"] == "wan-frontier"
+
+
+def test_loki_dynamic_exclude_hosts_and_share_recalculation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nxtflow.backends import filter_excluded_flows, merge_excluded_hosts
+    from nxtflow.config import NxtflowConfig
+
+    assert merge_excluded_hosts(["multicast", "link-local"], ["backblaze", "multicast", " fastly ", ""]) == [
+        "multicast",
+        "link-local",
+        "backblaze",
+        "fastly",
+    ]
+    assert filter_excluded_flows(
+        [
+            {"src_host": "pxbu01", "dst_host": "backblaze", "bytes": 800},
+            {"src_host": "web-1", "dst_host": "cloudflare", "bytes": 150},
+        ],
+        ["backblaze"],
+    ) == [{"src_host": "web-1", "dst_host": "cloudflare", "bytes": 150}]
+
+    flows = [
+        {"src_host": "pxbu01", "dst_host": "backblaze", "dst_port": 443, "bytes": 800, "site": "edge-a", "dir": "up"},
+        {"src_host": "web-1", "dst_host": "cloudflare", "dst_port": 443, "bytes": 150, "site": "edge-a", "dir": "up"},
+        {"src_host": "laptop", "dst_host": "github", "dst_port": 22, "bytes": 50, "site": "edge-a", "dir": "up"},
+    ]
+    recorded_queries: list[str] = []
+
+    def _active_flows(q: str) -> list[dict[str, object]]:
+        import re
+
+        excluded = set(re.findall(r'(?:src|dst)_host != `([^`]+)`', q))
+        return [f for f in flows if f["src_host"] not in excluded and f["dst_host"] not in excluded]
+
+    class DynamicLokiHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            q = qs.get("query", [""])[0]
+            recorded_queries.append(q)
+            active = _active_flows(q)
+
+            if parsed.path == "/loki/api/v1/query":
+                if "sum by (src_host, dst_host)" in q:
+                    res = [
+                        {"metric": {"src_host": f["src_host"], "dst_host": f["dst_host"]}, "value": [1, str(int(f["bytes"]) * 8)]}
+                        for f in active
+                    ]
+                elif "sum by (src_host)" in q:
+                    res = [{"metric": {"src_host": f["src_host"]}, "value": [1, str(int(f["bytes"]) * 8)]} for f in active]
+                elif "sum by (dst_host)" in q:
+                    res = [{"metric": {"dst_host": f["dst_host"]}, "value": [1, str(int(f["bytes"]) * 8)]} for f in active]
+                elif "sum by (dst_port)" in q:
+                    by_port: dict[str, int] = {}
+                    for f in active:
+                        p = str(f["dst_port"])
+                        by_port[p] = by_port.get(p, 0) + int(f["bytes"]) * 8
+                    res = [{"metric": {"dst_port": k}, "value": [1, str(v)]} for k, v in by_port.items()]
+                else:
+                    total_bits = sum(int(f["bytes"]) * 8 for f in active)
+                    res = [{"metric": {}, "value": [1, str(total_bits)]}]
+                payload = {"status": "success", "data": {"result": res}}
+            else:
+                values = [["1700000000000000000", json.dumps(f)] for f in flows]
+                payload = {"status": "success", "data": {"result": [{"stream": {"site": "edge-a"}, "values": values}]}}
+
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), DynamicLokiHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        client = LokiClient(NxtflowConfig(loki_url=f"http://127.0.0.1:{srv.server_address[1]}"))
+
+        baseline = client.get_top_data("src_host")
+        assert [r["name"] for r in baseline] == ["pxbu01", "web-1", "laptop"]
+        assert baseline[0]["share_pct"] == 80.0
+
+        filtered_src = client.get_top_data("src_host", exclude_hosts=["backblaze", "multicast"])
+        assert [r["name"] for r in filtered_src] == ["web-1", "laptop"]
+        assert [r["share_pct"] for r in filtered_src] == [75.0, 25.0]
+        assert "src_host != `backblaze`" in recorded_queries[-2]
+        assert "dst_host != `backblaze`" in recorded_queries[-1]
+
+        filtered_conns = client.get_top_connections_data(exclude_hosts=["backblaze"])
+        assert [(r["src"], r["dst"]) for r in filtered_conns] == [("web-1", "cloudflare"), ("laptop", "github")]
+        assert [r["share_pct"] for r in filtered_conns] == [75.0, 25.0]
+
+        filtered_ports = client.get_top_ports_data(exclude_hosts=["backblaze"])
+        assert [r["port"] for r in filtered_ports] == ["443", "22"]
+        assert [r["share_pct"] for r in filtered_ports] == [75.0, 25.0]
+        assert "src_host != `backblaze`" in recorded_queries[-1]
+        assert "dst_host != `backblaze`" in recorded_queries[-1]
+
+        total, rows = client.get_search_data("", exclude_hosts=["backblaze"])
+        assert total == 2
+        assert all(r["dst_host"] != "backblaze" and r["src_host"] != "backblaze" for r in rows)
+        assert "| json" not in recorded_queries[-1]
+        assert '!~ `"(?:src|dst)_host"\\s*:\\s*"backblaze"`' in recorded_queries[-1]
+    finally:
+        srv.shutdown()
+        srv.server_close()

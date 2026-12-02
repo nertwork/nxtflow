@@ -115,8 +115,12 @@ spec:
             - "--log-level"
             - {{ .Values.enricher.logLevel | quote }}
           env:
+            {{- $backend := include "nxtflow.storageBackend" . }}
             - name: NXTFLOW_CONFIG_FILE
               value: "/etc/nxtflow/enricher.yaml"
+            - name: NXTFLOW_BACKEND
+              value: {{ $backend | quote }}
+            {{- if eq $backend "loki" }}
             {{- if or (include "nxtflow.hasInlineLokiAuth" .) .Values.externalLoki.auth.existingSecret }}
             {{- if or .Values.externalLoki.auth.existingSecret .Values.externalLoki.auth.username }}
             - name: NXTFLOW_LOKI_USERNAME
@@ -141,6 +145,79 @@ spec:
                   name: {{ include "nxtflow.lokiAuthSecretName" . }}
                   key: bearerToken
                   optional: true
+            {{- end }}
+            {{- end }}
+            {{- else if eq $backend "victorialogs" }}
+            - name: NXTFLOW_VICTORIALOGS_URL
+              value: {{ include "nxtflow.victorialogsUrl" . | quote }}
+            {{- if (.Values.externalVictoriaLogs).accountId }}
+            - name: NXTFLOW_VICTORIALOGS_ACCOUNT_ID
+              value: {{ .Values.externalVictoriaLogs.accountId | quote }}
+            {{- end }}
+            {{- if (.Values.externalVictoriaLogs).projectId }}
+            - name: NXTFLOW_VICTORIALOGS_PROJECT_ID
+              value: {{ .Values.externalVictoriaLogs.projectId | quote }}
+            {{- end }}
+            {{- if or (include "nxtflow.hasInlineVictoriaLogsAuth" .) ((.Values.externalVictoriaLogs).auth).existingSecret }}
+            {{- if and ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
+            - name: NXTFLOW_VICTORIALOGS_USERNAME
+              value: {{ .Values.externalVictoriaLogs.auth.username | quote }}
+            {{- else if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).username }}
+            - name: NXTFLOW_VICTORIALOGS_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.victorialogsAuthSecretName" . }}
+                  key: username
+                  optional: true
+            {{- end }}
+            {{- if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).password }}
+            - name: NXTFLOW_VICTORIALOGS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.victorialogsAuthSecretName" . }}
+                  key: password
+                  optional: true
+            {{- end }}
+            {{- if or ((.Values.externalVictoriaLogs).auth).existingSecret ((.Values.externalVictoriaLogs).auth).bearerToken }}
+            - name: NXTFLOW_VICTORIALOGS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.victorialogsAuthSecretName" . }}
+                  key: bearerToken
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- else if eq $backend "clickhouse" }}
+            - name: NXTFLOW_CLICKHOUSE_URL
+              value: {{ include "nxtflow.clickhouseUrl" . | quote }}
+            - name: NXTFLOW_CLICKHOUSE_DATABASE
+              value: {{ include "nxtflow.clickhouseDatabase" . | quote }}
+            - name: NXTFLOW_CLICKHOUSE_TABLE
+              value: {{ include "nxtflow.clickhouseTable" . | quote }}
+            - name: NXTFLOW_CLICKHOUSE_TTL_DAYS
+              value: {{ include "nxtflow.clickhouseTtlDays" . | quote }}
+            {{- $chBundled := include "nxtflow.clickhouseBundled" . }}
+            {{- if or (include "nxtflow.hasInlineClickHouseAuth" .) (and (not $chBundled) ((.Values.externalClickHouse).auth).existingSecret) }}
+            {{- if and (not $chBundled) ((.Values.externalClickHouse).auth).existingSecret ((.Values.externalClickHouse).auth).username }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              value: {{ .Values.externalClickHouse.auth.username | quote }}
+            {{- else }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.clickhouseAuthSecretName" . }}
+                  key: username
+                  optional: true
+            {{- end }}
+            - name: NXTFLOW_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nxtflow.clickhouseAuthSecretName" . }}
+                  key: password
+                  optional: true
+            {{- else }}
+            - name: NXTFLOW_CLICKHOUSE_USERNAME
+              value: {{ include "nxtflow.clickhouseUsername" . | quote }}
             {{- end }}
             {{- end }}
             {{- if and .Values.enricher.netbox.enabled .Values.enricher.netbox.existingSecret }}
@@ -199,9 +276,10 @@ spec:
               mountPath: /var/log/goflow2
             - name: flow-output
               mountPath: /var/log/nxtflow
-            {{- if .Values.externalLoki.tls.existingCaConfigMap }}
-            - name: external-loki-ca
-              mountPath: {{ dir (include "nxtflow.externalLokiCaFile" .) | quote }}
+            {{- $caCfgMap := include "nxtflow.effectiveCaConfigMap" . }}
+            {{- if $caCfgMap }}
+            - name: {{ ternary "external-loki-ca" "external-backend-ca" (eq (include "nxtflow.storageBackend" .) "loki") }}
+              mountPath: {{ dir (include "nxtflow.effectiveCaFile" .) | quote }}
               readOnly: true
             {{- end }}
             {{- with .Values.collector.extraVolumeMounts }}
@@ -257,9 +335,10 @@ spec:
             - name: flow-output
               mountPath: /var/log/nxtflow
               readOnly: true
-            {{- if .Values.externalLoki.tls.existingCaConfigMap }}
-            - name: external-loki-ca
-              mountPath: {{ dir (include "nxtflow.externalLokiCaFile" .) | quote }}
+            {{- $caCfgMap := include "nxtflow.effectiveCaConfigMap" . }}
+            {{- if $caCfgMap }}
+            - name: {{ ternary "external-loki-ca" "external-backend-ca" (eq (include "nxtflow.storageBackend" .) "loki") }}
+              mountPath: {{ dir (include "nxtflow.effectiveCaFile" .) | quote }}
               readOnly: true
             {{- end }}
             {{- with .Values.collector.extraVolumeMounts }}
@@ -289,10 +368,11 @@ spec:
           configMap:
             name: {{ include "nxtflow.fullname" . }}-alloy
         {{- end }}
-        {{- if .Values.externalLoki.tls.existingCaConfigMap }}
-        - name: external-loki-ca
+        {{- $caCfgMap := include "nxtflow.effectiveCaConfigMap" . }}
+        {{- if $caCfgMap }}
+        - name: {{ ternary "external-loki-ca" "external-backend-ca" (eq (include "nxtflow.storageBackend" .) "loki") }}
           configMap:
-            name: {{ .Values.externalLoki.tls.existingCaConfigMap }}
+            name: {{ $caCfgMap }}
         {{- end }}
         {{- with .Values.collector.extraVolumes }}
         {{- toYaml . | nindent 8 }}

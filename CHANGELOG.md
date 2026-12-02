@@ -5,6 +5,22 @@ All notable changes to `nxtflow` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-01
+
+### Added
+- **Interactive Web Dashboard (`nxtflow-ui`) & Grafana Drill-Down**:
+  - Added Starlette + Uvicorn + ECharts web UI (`nxtflow-ui`, `--host`, `--port`, `--backend`, `--config`) with Overview KPIs, bipartite Sankey, server-side `dir`/`peer`/`q` Flow Explorer (with `Recent`/`Largest` sorting, `via <nat_dst>` NAT correlation pills, IP subtitles, and port service labels), Host Directory, and a slide-over Host Deep-Dive drawer (observed IP addresses with `ipinfo.io` lookup for public IPs, 3-tier Host Traffic Flow Sankey, and 5-tuple active sessions).
+  - Added `nxtflow-ui` service in Docker Compose (`--profile ui`, `NXTFLOW_UI_PORT=8082`) and Helm chart (`ui.enabled`, `ui.service`, `ui.ingress`).
+  - Added Grafana click-to-drill-down `dataLinks` and the `Host & Flow Deep-Dive` panel across Loki, VictoriaLogs, and ClickHouse dashboards.
+- **5-Tuple Pre-NAT Reverse-Correlation (`enricher.classification.natCorrelation`)**:
+  - Added bounded TTL 5-tuple reverse-correlation in `nxtflow-enricher` (`enabled: true`, `ttlSeconds: 600`, `maxEntries: 100000`, `nxtflow_nat_correlated_flows_total` metric, plus `post_nat_dst_addr` support) so pre-NAT inbound router WAN flows (`external-cdn -> wan-gateway`) correlate back to the originating internal host (`external-cdn -> (via wan-gateway) -> internal-host`) with `nat_dst` preserved.
+- **Multi-Backend Storage Support (`loki` | `victorialogs` | `clickhouse`)**:
+  - Added stdlib-only VictoriaLogs (`/insert/jsonline` + LogsQL `/select/logsql/*`) and ClickHouse (`MergeTree` HTTP + `FORMAT JSON`) ingestion and query backends across `nxtflow-enricher`, `nxtflow` CLI (`--backend` / `NXTFLOW_BACKEND`), and `nxtflow-mcp`, while keeping `loki` as the zero-regression default.
+  - Added `nxtflow_backend_push_requests_total{backend,status}` and `nxtflow_backend_push_errors_total{backend}` Prometheus metrics alongside existing Loki metrics.
+  - Added Docker Compose `--profile victorialogs` and `--profile clickhouse` services, dynamic Grafana datasource/dashboard/plugin provisioning (`docker/grafana/entrypoint.sh`), `--backend` support in `scripts/up.sh` and `scripts/verify-stack.sh`, and `Makefile` shortcuts (`up-victorialogs`, `up-clickhouse`, `verify-victorialogs`, `verify-clickhouse`).
+  - Added Helm chart `storage.backend` support (`loki`, `victorialogs`, `clickhouse`) with bundled VictoriaLogs/ClickHouse manifests, external TLS/auth config, backend-specific Grafana dashboards (`nxtflow-overview-victorialogs.json`, `nxtflow-overview-clickhouse.json`), and `examples/values-{victorialogs,clickhouse}.yaml`.
+  - Updated CI checks and Dependabot (`docker-compose` ecosystem).
+
 ## [0.1.0] - 2026-11-17
 
 ### Added

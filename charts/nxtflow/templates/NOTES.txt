@@ -31,10 +31,40 @@ nxtflow has been deployed!
    Health:   http://{{ include "nxtflow.fullname" . }}-mcp.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.mcp.service.port }}/healthz
 {{- end }}
 
-5. Query from the nxtflow CLI:
+{{- if .Values.ui.enabled }}
+4b. Interactive NetFlow Web UI:
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "nxtflow.fullname" . }}-ui {{ .Values.ui.service.port }}:{{ .Values.ui.service.port }}
+   Endpoint: http://{{ include "nxtflow.fullname" . }}-ui.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ui.service.port }}/
+   Health:   http://{{ include "nxtflow.fullname" . }}-ui.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ui.service.port }}/healthz
+{{- if .Values.ui.ingress.enabled }}
+   Ingress:
+   {{- range .Values.ui.ingress.hosts }}
+   - http{{ if $.Values.ui.ingress.tls }}s{{ end }}://{{ .host }}{{ (index .paths 0).path }}
+   {{- end }}
+{{- end }}
+{{- end }}
+
+5. Query from the nxtflow CLI (backend: {{ include "nxtflow.storageBackend" . }}):
+   {{- $backend := include "nxtflow.storageBackend" . }}
+   {{- if eq $backend "loki" }}
    {{- if include "nxtflow.lokiBundled" . }}
    kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "nxtflow.bundledLokiService" . }} 3100:3100
    NXTFLOW_LOKI_URL=http://localhost:3100 NXTFLOW_JOB={{ .Values.collector.job }} nxtflow status
    {{- else if .Values.externalLoki.url }}
    NXTFLOW_LOKI_URL={{ .Values.externalLoki.url }} NXTFLOW_JOB={{ .Values.collector.job }} nxtflow status
+   {{- end }}
+   {{- else if eq $backend "victorialogs" }}
+   {{- if include "nxtflow.victorialogsBundled" . }}
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "nxtflow.bundledVictorialogsService" . }} {{ int .Values.victorialogs.service.port }}:{{ int .Values.victorialogs.service.port }}
+   NXTFLOW_BACKEND=victorialogs NXTFLOW_VICTORIALOGS_URL=http://localhost:{{ int .Values.victorialogs.service.port }} NXTFLOW_JOB={{ .Values.collector.job }} nxtflow status
+   {{- else if (.Values.externalVictoriaLogs).url }}
+   NXTFLOW_BACKEND=victorialogs NXTFLOW_VICTORIALOGS_URL={{ .Values.externalVictoriaLogs.url }} NXTFLOW_JOB={{ .Values.collector.job }} nxtflow status
+   {{- end }}
+   {{- else if eq $backend "clickhouse" }}
+   {{- if include "nxtflow.clickhouseBundled" . }}
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "nxtflow.bundledClickhouseService" . }} {{ int .Values.clickhouse.service.httpPort }}:{{ int .Values.clickhouse.service.httpPort }}
+   NXTFLOW_BACKEND=clickhouse NXTFLOW_CLICKHOUSE_URL=http://localhost:{{ int .Values.clickhouse.service.httpPort }} NXTFLOW_CLICKHOUSE_DATABASE={{ include "nxtflow.clickhouseDatabase" . }} NXTFLOW_JOB={{ .Values.collector.job }} nxtflow status
+   {{- else if (.Values.externalClickHouse).url }}
+   NXTFLOW_BACKEND=clickhouse NXTFLOW_CLICKHOUSE_URL={{ .Values.externalClickHouse.url }} NXTFLOW_CLICKHOUSE_DATABASE={{ include "nxtflow.clickhouseDatabase" . }} NXTFLOW_JOB={{ .Values.collector.job }} nxtflow status
+   {{- end }}
    {{- end }}

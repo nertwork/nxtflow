@@ -52,14 +52,41 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
-Subchart enablement helpers matching Helm v4 tags.standalone + condition precedence.
+Active storage backend ("loki" | "victorialogs" | "clickhouse").
+*/}}
+{{- define "nxtflow.storageBackend" -}}
+{{- (.Values.storage).backend | default "loki" -}}
+{{- end }}
+
+{{/*
+Subchart and bundled storage enablement helpers matching Helm v4 tags.standalone + condition precedence.
 */}}
 {{- define "nxtflow.lokiBundled" -}}
 {{- $b := .Values.bundled | default dict -}}
 {{- $c := $b.loki | default dict -}}
-{{- if hasKey $c "enabled" -}}
+{{- if and (hasKey $c "enabled") (not (kindIs "invalid" $c.enabled)) -}}
 {{- ternary "true" "" $c.enabled -}}
-{{- else -}}
+{{- else if eq (include "nxtflow.storageBackend" .) "loki" -}}
+{{- ternary "true" "" .Values.tags.standalone -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.victorialogsBundled" -}}
+{{- $b := .Values.bundled | default dict -}}
+{{- $c := $b.victorialogs | default dict -}}
+{{- if and (hasKey $c "enabled") (not (kindIs "invalid" $c.enabled)) -}}
+{{- ternary "true" "" $c.enabled -}}
+{{- else if eq (include "nxtflow.storageBackend" .) "victorialogs" -}}
+{{- ternary "true" "" .Values.tags.standalone -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseBundled" -}}
+{{- $b := .Values.bundled | default dict -}}
+{{- $c := $b.clickhouse | default dict -}}
+{{- if and (hasKey $c "enabled") (not (kindIs "invalid" $c.enabled)) -}}
+{{- ternary "true" "" $c.enabled -}}
+{{- else if eq (include "nxtflow.storageBackend" .) "clickhouse" -}}
 {{- ternary "true" "" .Values.tags.standalone -}}
 {{- end -}}
 {{- end }}
@@ -137,14 +164,73 @@ Subchart service names honoring subchart fullname logic when release name includ
 {{- end -}}
 {{- end }}
 
+{{- define "nxtflow.bundledVictorialogsService" -}}
+{{- printf "%s-victorialogs" (include "nxtflow.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
+{{- define "nxtflow.bundledClickhouseService" -}}
+{{- printf "%s-clickhouse" (include "nxtflow.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
 {{/*
-Effective CA file path for external Loki TLS (defaults to mounted ConfigMap path when existingCaConfigMap is set).
+Effective CA file path for external backend TLS (defaults to mounted ConfigMap path when existingCaConfigMap is set).
 */}}
 {{- define "nxtflow.externalLokiCaFile" -}}
 {{- if .Values.externalLoki.tls.caFile -}}
 {{- .Values.externalLoki.tls.caFile -}}
 {{- else if .Values.externalLoki.tls.existingCaConfigMap -}}
 /etc/nxtflow/ca/ca.crt
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.externalVictoriaLogsCaFile" -}}
+{{- $tls := (.Values.externalVictoriaLogs).tls | default dict -}}
+{{- if $tls.caFile -}}
+{{- $tls.caFile -}}
+{{- else if $tls.existingCaConfigMap -}}
+/etc/nxtflow/ca/ca.crt
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.externalClickHouseCaFile" -}}
+{{- $tls := (.Values.externalClickHouse).tls | default dict -}}
+{{- if $tls.caFile -}}
+{{- $tls.caFile -}}
+{{- else if $tls.existingCaConfigMap -}}
+/etc/nxtflow/ca/ca.crt
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.effectiveCaFile" -}}
+{{- $backend := include "nxtflow.storageBackend" . -}}
+{{- if eq $backend "victorialogs" -}}
+{{- include "nxtflow.externalVictoriaLogsCaFile" . -}}
+{{- else if eq $backend "clickhouse" -}}
+{{- include "nxtflow.externalClickHouseCaFile" . -}}
+{{- else -}}
+{{- include "nxtflow.externalLokiCaFile" . -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.effectiveCaConfigMap" -}}
+{{- $backend := include "nxtflow.storageBackend" . -}}
+{{- if eq $backend "victorialogs" -}}
+{{- ((.Values.externalVictoriaLogs).tls).existingCaConfigMap | default "" -}}
+{{- else if eq $backend "clickhouse" -}}
+{{- ((.Values.externalClickHouse).tls).existingCaConfigMap | default "" -}}
+{{- else -}}
+{{- .Values.externalLoki.tls.existingCaConfigMap | default "" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.effectiveTlsInsecureSkipVerify" -}}
+{{- $backend := include "nxtflow.storageBackend" . -}}
+{{- if eq $backend "victorialogs" -}}
+{{- ternary "true" "" (and (not (include "nxtflow.victorialogsBundled" .)) (((.Values.externalVictoriaLogs).tls).insecureSkipVerify)) -}}
+{{- else if eq $backend "clickhouse" -}}
+{{- ternary "true" "" (and (not (include "nxtflow.clickhouseBundled" .)) (((.Values.externalClickHouse).tls).insecureSkipVerify)) -}}
+{{- else -}}
+{{- ternary "true" "" (and (not (include "nxtflow.lokiBundled" .)) .Values.externalLoki.tls.insecureSkipVerify) -}}
 {{- end -}}
 {{- end }}
 
@@ -182,6 +268,74 @@ Effective enricher metrics port & listenAddr aligned between Service, containerP
 {{- end -}}
 {{- end }}
 
+{{- define "nxtflow.victorialogsUrl" -}}
+{{- if include "nxtflow.victorialogsBundled" . -}}
+{{- $port := ((.Values.victorialogs).service).port | default 9428 -}}
+{{- printf "http://%s:%d" (include "nxtflow.bundledVictorialogsService" .) (int $port) -}}
+{{- else -}}
+{{- ((.Values.externalVictoriaLogs).url | default "") | trimSuffix "/" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseUrl" -}}
+{{- if include "nxtflow.clickhouseBundled" . -}}
+{{- $port := ((.Values.clickhouse).service).httpPort | default 8123 -}}
+{{- printf "http://%s:%d" (include "nxtflow.bundledClickhouseService" .) (int $port) -}}
+{{- else -}}
+{{- ((.Values.externalClickHouse).url | default "") | trimSuffix "/" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseDatabase" -}}
+{{- if include "nxtflow.clickhouseBundled" . -}}
+{{- (.Values.clickhouse).database | default "nxtflow" -}}
+{{- else -}}
+{{- (.Values.externalClickHouse).database | default "nxtflow" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseTable" -}}
+{{- if include "nxtflow.clickhouseBundled" . -}}
+{{- (.Values.clickhouse).table | default "flows" -}}
+{{- else -}}
+{{- (.Values.externalClickHouse).table | default "flows" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseTtlDays" -}}
+{{- if include "nxtflow.clickhouseBundled" . -}}
+{{- (.Values.clickhouse).ttlDays | default 7 -}}
+{{- else -}}
+{{- (.Values.externalClickHouse).ttlDays | default 7 -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseAutoCreateTable" -}}
+{{- if include "nxtflow.clickhouseBundled" . -}}
+{{- $ch := .Values.clickhouse | default dict -}}
+{{- if hasKey $ch "autoCreateTable" -}}
+{{- $ch.autoCreateTable -}}
+{{- else -}}
+true
+{{- end -}}
+{{- else -}}
+{{- $ech := .Values.externalClickHouse | default dict -}}
+{{- if hasKey $ech "autoCreateTable" -}}
+{{- $ech.autoCreateTable -}}
+{{- else -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseUsername" -}}
+{{- if include "nxtflow.clickhouseBundled" . -}}
+{{- (.Values.clickhouse).username | default "default" -}}
+{{- else -}}
+{{- (((.Values.externalClickHouse).auth).username) | default "default" -}}
+{{- end -}}
+{{- end }}
+
 {{/*
 Whether inline Loki credentials require creating a Secret.
 */}}
@@ -192,7 +346,36 @@ true
 {{- end }}
 
 {{/*
-Secret name for Loki credentials.
+Whether inline VictoriaLogs or ClickHouse credentials require creating a Secret.
+*/}}
+{{- define "nxtflow.hasInlineVictoriaLogsAuth" -}}
+{{- $auth := (.Values.externalVictoriaLogs).auth | default dict -}}
+{{- if and (eq (include "nxtflow.storageBackend" .) "victorialogs") (not (include "nxtflow.victorialogsBundled" .)) (empty $auth.existingSecret) (or (not (empty $auth.username)) (not (empty $auth.password)) (not (empty $auth.bearerToken))) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.hasInlineClickHouseAuth" -}}
+{{- $backend := include "nxtflow.storageBackend" . -}}
+{{- $chBundled := include "nxtflow.clickhouseBundled" . -}}
+{{- $auth := (.Values.externalClickHouse).auth | default dict -}}
+{{- if eq $backend "clickhouse" -}}
+{{- if and $chBundled (not (empty (.Values.clickhouse).password)) -}}
+true
+{{- else if and (not $chBundled) (empty $auth.existingSecret) (or (not (empty $auth.username)) (not (empty $auth.password))) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.hasInlineBackendAuth" -}}
+{{- if or (include "nxtflow.hasInlineVictoriaLogsAuth" .) (include "nxtflow.hasInlineClickHouseAuth" .) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Secret names for backend credentials.
 */}}
 {{- define "nxtflow.lokiAuthSecretName" -}}
 {{- if .Values.externalLoki.auth.existingSecret -}}
@@ -202,10 +385,39 @@ Secret name for Loki credentials.
 {{- end -}}
 {{- end }}
 
+{{- define "nxtflow.victorialogsAuthSecretName" -}}
+{{- $auth := (.Values.externalVictoriaLogs).auth | default dict -}}
+{{- if $auth.existingSecret -}}
+{{- $auth.existingSecret -}}
+{{- else -}}
+{{- printf "%s-backend-auth" (include "nxtflow.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
+{{- define "nxtflow.clickhouseAuthSecretName" -}}
+{{- $auth := (.Values.externalClickHouse).auth | default dict -}}
+{{- if and (not (include "nxtflow.clickhouseBundled" .)) $auth.existingSecret -}}
+{{- $auth.existingSecret -}}
+{{- else -}}
+{{- printf "%s-backend-auth" (include "nxtflow.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
 {{/*
 Fail-fast configuration validation guards.
 */}}
 {{- define "nxtflow.validateConfig" -}}
+{{- $backend := include "nxtflow.storageBackend" . -}}
+{{- if ne $backend "loki" -}}
+{{- $b := .Values.bundled | default dict -}}
+{{- $lokiCfg := $b.loki | default dict -}}
+{{- $lokiExplicitFalse := and (hasKey $lokiCfg "enabled") (not (kindIs "invalid" $lokiCfg.enabled)) (not $lokiCfg.enabled) -}}
+{{- $lokiExplicitTrue := and (hasKey $lokiCfg "enabled") (not (kindIs "invalid" $lokiCfg.enabled)) $lokiCfg.enabled -}}
+{{- if or (and .Values.tags.standalone (not $lokiExplicitFalse)) $lokiExplicitTrue -}}
+{{- fail (printf "Invalid configuration: storage.backend=%s with tags.standalone=%v would deploy the bundled Loki subchart unless bundled.loki.enabled=false is explicitly set. Set bundled.loki.enabled=false so Loki is not accidentally deployed alongside %s." $backend .Values.tags.standalone $backend) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $backend "loki" -}}
 {{- $lokiBundled := include "nxtflow.lokiBundled" . -}}
 {{- if and $lokiBundled (not (empty .Values.externalLoki.url)) -}}
 {{- fail "Invalid configuration: both bundled Loki (standalone) and externalLoki.url are set. Set tags.standalone=false (or bundled.loki.enabled=false) when using externalLoki.url." -}}
@@ -215,6 +427,37 @@ Fail-fast configuration validation guards.
 {{- end -}}
 {{- if and .Values.mcp.enabled (not $lokiBundled) (empty .Values.externalLoki.url) -}}
 {{- fail "Invalid configuration: mcp.enabled=true requires either bundled Loki (tags.standalone=true) or externalLoki.url." -}}
+{{- end -}}
+{{- else if eq $backend "victorialogs" -}}
+{{- $vlBundled := include "nxtflow.victorialogsBundled" . -}}
+{{- if and $vlBundled (not (empty ((.Values.externalVictoriaLogs).url))) -}}
+{{- fail "Invalid configuration: both bundled VictoriaLogs (standalone) and externalVictoriaLogs.url are set. Set tags.standalone=false (or bundled.victorialogs.enabled=false) when using externalVictoriaLogs.url." -}}
+{{- end -}}
+{{- if and (not $vlBundled) (empty ((.Values.externalVictoriaLogs).url)) (ne .Values.enricher.shipper.mode "file") -}}
+{{- fail "Invalid configuration: externalVictoriaLogs.url is required when bundled VictoriaLogs is disabled and enricher.shipper.mode != file." -}}
+{{- end -}}
+{{- if and .Values.mcp.enabled (not $vlBundled) (empty ((.Values.externalVictoriaLogs).url)) -}}
+{{- fail "Invalid configuration: mcp.enabled=true requires either bundled VictoriaLogs (tags.standalone=true) or externalVictoriaLogs.url." -}}
+{{- end -}}
+{{- if eq .Values.enricher.shipper.mode "alloy" -}}
+{{- fail "Invalid configuration: enricher.shipper.mode=alloy is only supported when storage.backend=loki. Use enricher.shipper.mode=direct for VictoriaLogs." -}}
+{{- end -}}
+{{- else if eq $backend "clickhouse" -}}
+{{- $chBundled := include "nxtflow.clickhouseBundled" . -}}
+{{- if and $chBundled (not (empty ((.Values.externalClickHouse).url))) -}}
+{{- fail "Invalid configuration: both bundled ClickHouse (standalone) and externalClickHouse.url are set. Set tags.standalone=false (or bundled.clickhouse.enabled=false) when using externalClickHouse.url." -}}
+{{- end -}}
+{{- if and (not $chBundled) (empty ((.Values.externalClickHouse).url)) (ne .Values.enricher.shipper.mode "file") -}}
+{{- fail "Invalid configuration: externalClickHouse.url is required when bundled ClickHouse is disabled and enricher.shipper.mode != file." -}}
+{{- end -}}
+{{- if and .Values.mcp.enabled (not $chBundled) (empty ((.Values.externalClickHouse).url)) -}}
+{{- fail "Invalid configuration: mcp.enabled=true requires either bundled ClickHouse (tags.standalone=true) or externalClickHouse.url." -}}
+{{- end -}}
+{{- if eq .Values.enricher.shipper.mode "alloy" -}}
+{{- fail "Invalid configuration: enricher.shipper.mode=alloy is only supported when storage.backend=loki. Use enricher.shipper.mode=direct for ClickHouse." -}}
+{{- end -}}
+{{- else -}}
+{{- fail (printf "Invalid storage.backend %q: must be one of loki, victorialogs, clickhouse." $backend) -}}
 {{- end -}}
 {{- if and (eq .Values.collector.goflow2.transport "http") (not .Values.enricher.ingest.http.enabled) -}}
 {{- fail "Invalid configuration: collector.goflow2.transport=http requires enricher.ingest.http.enabled=true." -}}

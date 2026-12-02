@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxtflow"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI-ready multi-site NetFlow v5/v9, IPFIX, and sFlow collector, enricher, Loki pipeline, CLI, and MCP server"
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -30,9 +30,13 @@ dev = [
 nxtflow = "nxtflow.cli:main"
 nxtflow-mcp = "nxtflow.mcp_server:main"
 nxtflow-enricher = "nxtflow.enricher.app:main"
+nxtflow-ui = "nxtflow.ui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+nxtflow = ["ui/static/*.html", "ui/static/*.svg", "ui/static/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

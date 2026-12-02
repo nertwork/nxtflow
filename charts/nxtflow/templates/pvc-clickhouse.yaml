@@ -1,0 +1,19 @@
+{{- if and (include "nxtflow.clickhouseBundled" .) .Values.clickhouse.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "nxtflow.bundledClickhouseService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nxtflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.clickhouse.persistence.storageClassName }}
+  storageClassName: {{ .Values.clickhouse.persistence.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.clickhouse.persistence.size | default "10Gi" }}
+{{- end }}

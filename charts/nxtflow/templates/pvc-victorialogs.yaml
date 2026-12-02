@@ -1,0 +1,19 @@
+{{- if and (include "nxtflow.victorialogsBundled" .) .Values.victorialogs.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "nxtflow.bundledVictorialogsService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nxtflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: victorialogs
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.victorialogs.persistence.storageClassName }}
+  storageClassName: {{ .Values.victorialogs.persistence.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.victorialogs.persistence.size | default "10Gi" }}
+{{- end }}

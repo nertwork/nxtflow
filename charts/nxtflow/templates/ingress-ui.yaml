@@ -1,0 +1,45 @@
+{{- if and .Values.ui.enabled .Values.ui.ingress.enabled }}
+{{- if empty .Values.ui.ingress.hosts -}}
+{{- fail "Invalid configuration: ui.ingress.enabled=true requires non-empty ui.ingress.hosts." -}}
+{{- end -}}
+{{- range .Values.ui.ingress.hosts -}}
+{{- if or (empty .host) (empty .paths) -}}
+{{- fail "Invalid configuration: each entry in ui.ingress.hosts must specify non-empty host and paths." -}}
+{{- end -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "nxtflow.fullname" . }}-ui
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nxtflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ui
+  {{- with .Values.ui.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ui.ingress.className }}
+  ingressClassName: {{ .Values.ui.ingress.className }}
+  {{- end }}
+  {{- if .Values.ui.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ui.ingress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ui.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: {{ include "nxtflow.fullname" $ }}-ui
+                port:
+                  number: {{ $.Values.ui.service.port }}
+          {{- end }}
+    {{- end }}
+{{- end }}

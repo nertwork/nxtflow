@@ -20,6 +20,12 @@ jobs:
       - name: Run Security, Secret & Syntax Audit
         run: python3 scripts/security_audit.py
 
+      - name: Validate Docker Compose Profiles
+        run: |
+          docker compose --env-file .env.example config -q
+          docker compose --env-file .env.example --profile victorialogs config -q
+          docker compose --env-file .env.example --profile clickhouse config -q
+
   python-lint-and-tests:
     name: Python Lint & Unit Tests
     runs-on: ubuntu-latest
@@ -41,7 +47,7 @@ jobs:
         run: ruff check src tests scripts .github/scripts
 
       - name: Run Python Unit Tests
-        run: pytest -v tests/test_enricher.py tests/test_cli.py tests/test_mcp.py
+        run: pytest -v tests/test_enricher.py tests/test_cli.py tests/test_mcp.py tests/test_victorialogs.py tests/test_clickhouse.py tests/test_compose.py tests/test_ui.py
 
   helm-lint-and-template:
     name: Helm Lint, Schema & Template
@@ -80,6 +86,8 @@ jobs:
           helm lint charts/nxtflow -f examples/values-standalone.yaml
           helm lint charts/nxtflow -f examples/values-integrated.yaml
           helm lint charts/nxtflow -f examples/values-collector-only.yaml
+          helm lint charts/nxtflow -f examples/values-victorialogs.yaml
+          helm lint charts/nxtflow -f examples/values-clickhouse.yaml
 
       - name: Run Helm Schema, Asset & Template Pytest Suite
         run: pytest -v tests/test_helm.py
