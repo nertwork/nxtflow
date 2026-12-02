@@ -250,27 +250,36 @@ def parse_goflow2_batch(
                 return records, len(parsed) - len(records)
             raise ValueError("JSON payload must be an object or array")
 
+    decoder = json.JSONDecoder(parse_constant=_reject_non_finite)
     records: list[dict[str, Any]] = []
     errors = 0
     for line in text.splitlines():
         s = line.strip()
         if not s:
             continue
-        try:
-            obj = json.loads(s, parse_constant=_reject_non_finite)
-        except (json.JSONDecodeError, ValueError):
-            errors += 1
-            continue
-        if isinstance(obj, dict):
-            records.append(obj)
-        elif isinstance(obj, list):
-            for item in obj:
-                if isinstance(item, dict):
-                    records.append(item)
-                else:
-                    errors += 1
-        else:
-            errors += 1
+        idx = 0
+        n = len(s)
+        while idx < n:
+            while idx < n and s[idx].isspace():
+                idx += 1
+            if idx >= n:
+                break
+            try:
+                obj, next_idx = decoder.raw_decode(s, idx)
+            except (json.JSONDecodeError, ValueError):
+                errors += 1
+                break
+            idx = next_idx
+            if isinstance(obj, dict):
+                records.append(obj)
+            elif isinstance(obj, list):
+                for item in obj:
+                    if isinstance(item, dict):
+                        records.append(item)
+                    else:
+                        errors += 1
+            else:
+                errors += 1
 
     if not records and errors > 0:
         raise ValueError("All NDJSON lines failed JSON parsing")

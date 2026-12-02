@@ -676,6 +676,53 @@ def test_parse_goflow2_batch_multiline_and_ndjson_arrays() -> None:
     assert recs2[1]["dst_addr"] == "8.8.8.8"
 
 
+def test_parse_goflow2_batch_concatenated_blank_and_malformed_lines() -> None:
+    # Single line with two concatenated JSON objects (concurrent goflow2 file write) + blank line
+    concat_only = (
+        b'{"src_addr":"192.168.1.10","dst_addr":"1.1.1.1","bytes":100,"packets":1}'
+        b'{"src_addr":"192.168.1.11","dst_addr":"8.8.8.8","bytes":200,"packets":2}\n'
+        b'\n'
+    )
+    recs, errs = parse_goflow2_batch(concat_only)
+    assert errs == 0
+    assert len(recs) == 2
+    assert recs[0]["src_addr"] == "192.168.1.10"
+    assert recs[1]["src_addr"] == "192.168.1.11"
+
+    # Mixed NDJSON: valid lines, whitespace-only lines, concatenated with spaces, and 1 malformed line
+    mixed = (
+        b'\n'
+        b'   \t  \n'
+        b'{"src_addr":"192.168.1.10","dst_addr":"1.1.1.1","bytes":10}\n'
+        b'{"src_addr":"192.168.1.11","dst_addr":"8.8.8.8","bytes":20}'
+        b'{"src_addr":"192.168.1.12","dst_addr":"9.9.9.9","bytes":30}   '
+        b'{"src_addr":"192.168.1.13","dst_addr":"1.0.0.1","bytes":40}\n'
+        b'\n'
+        b'{"src_addr":"broken_json\n'
+        b'{"src_addr":"192.168.1.14","dst_addr":"4.4.4.4","bytes":50}\n'
+    )
+    recs_mixed, errs_mixed = parse_goflow2_batch(mixed)
+    assert errs_mixed == 1
+    assert [r["src_addr"] for r in recs_mixed] == [
+        "192.168.1.10",
+        "192.168.1.11",
+        "192.168.1.12",
+        "192.168.1.13",
+        "192.168.1.14",
+    ]
+
+    # Valid object followed by trailing garbage recovers valid object and counts 1 error
+    partial_concat = b'{"src_addr":"192.168.1.15","dst_addr":"1.1.1.1","bytes":60}{corrupt\n'
+    recs_partial, errs_partial = parse_goflow2_batch(partial_concat)
+    assert errs_partial == 1
+    assert len(recs_partial) == 1
+    assert recs_partial[0]["src_addr"] == "192.168.1.15"
+
+    # Only genuinely malformed data raises ValueError
+    with pytest.raises(ValueError, match="All NDJSON lines failed"):
+        parse_goflow2_batch(b'not-json\n{"also":"broken\n')
+
+
 def test_resolve_host_public_dot255_not_broadcast() -> None:
     cfg = EnricherConfig(http_enabled=False, rdns_enabled=False, use_default_cidrs=True)
     p = EnricherPipeline(cfg)

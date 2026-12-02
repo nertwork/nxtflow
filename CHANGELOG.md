@@ -5,6 +5,12 @@ All notable changes to `nxtflow` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-01
+
+### Fixed
+- **Enricher NDJSON Batch Parser (`parse_goflow2_batch`)**:
+  - Replace single-object `json.loads(line)` fallback with a `json.JSONDecoder.raw_decode` loop so concatenated JSON objects on one line (from concurrent `goflow2` `-transport=file` writes) are parsed cleanly instead of incrementing `nxtflow_dropped_flows_total`, while skipping blank lines and counting only genuinely malformed records.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
