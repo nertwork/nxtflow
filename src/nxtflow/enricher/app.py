@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import gzip
 import http.client
 import ipaddress
@@ -38,8 +39,10 @@ from nxtflow.config import (
     DEFAULT_BACKEND,
     parse_tls_verify,
     parse_ttl_days,
+    sanitize_url_for_display,
     validate_backend,
     validate_header_value,
+    validate_http_url,
     validate_sql_identifier,
 )
 from nxtflow.enricher.default_cidrs import (
@@ -130,7 +133,10 @@ def _build_ssl_context(tls_verify: bool | str, ca_file: str = "") -> ssl.SSLCont
     if ca_file:
         return ssl.create_default_context(cafile=ca_file)
     if tls_verify is False:
-        return ssl._create_unverified_context()
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
     if isinstance(tls_verify, str):
         return ssl.create_default_context(cafile=tls_verify)
     return ssl.create_default_context()
@@ -147,7 +153,9 @@ def _parse_cidr_list(items: Iterable[str]) -> list[ipaddress.IPv4Network | ipadd
     return nets
 
 
-def _parse_named_cidrs(items: Iterable[dict[str, Any]]) -> list[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, str]]:
+def _parse_named_cidrs(
+    items: Iterable[dict[str, Any]],
+) -> list[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, str]]:
     out: list[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, str]] = []
     for entry in items:
         if not isinstance(entry, dict):
@@ -1027,8 +1035,9 @@ class NetBoxSync:
         try:
             while next_url and pages < 50:
                 pages += 1
-                req = urllib.request.Request(next_url, headers=headers)
-                with urllib.request.urlopen(
+                validated_url = validate_http_url(next_url, "netbox_url")
+                req = urllib.request.Request(validated_url, headers=headers)
+                with urllib.request.urlopen(  # scheme validated via validate_http_url
                     req,
                     timeout=self.cfg.netbox_timeout_seconds,
                     context=self._ssl_ctx,
@@ -1071,10 +1080,12 @@ class NetBoxSync:
                     base_parsed = urllib.parse.urlparse(self.cfg.netbox_url)
                     next_parsed = urllib.parse.urlparse(candidate_next)
                     if (
-                        next_parsed.scheme not in ("http", "https")
+                        next_parsed.scheme.lower() not in ("http", "https")
                         or next_parsed.netloc != base_parsed.netloc
                     ):
-                        raise ValueError(f"Unexpected NetBox pagination URL: {candidate_next}")
+                        raise ValueError(
+                            f"Unexpected NetBox pagination URL: {sanitize_url_for_display(candidate_next)}"
+                        )
                     next_url = candidate_next
                 else:
                     next_url = None
@@ -1329,6 +1340,17 @@ class LokiShipper:
         ssl_ctx: ssl.SSLContext,
         count_metrics: bool = True,
     ) -> bool:
+        try:
+            push_url = validate_http_url(push_url, f"{backend}_url")
+        except ValueError as exc:
+            LOGGER.error("Invalid %s push URL: %s", backend, exc)
+            if count_metrics:
+                self._record_push_status(backend, "error")
+                self._record_push_error(backend)
+            if batch_len > 0:
+                self.metrics.dropped_flows.inc(batch_len)
+            return False
+
         attempts = max(0, int(self.cfg.max_retries)) + 1
         for attempt in range(attempts):
             try:
@@ -2159,10 +2181,8 @@ class EnricherPipeline:
                             if cur_st.st_ino == inode and cur_st.st_size == offset:
                                 fh.truncate(0)
                                 offset = 0
-                                try:
+                                with contextlib.suppress(OSError):
                                     pos_path.write_text(json.dumps({"inode": inode, "offset": 0}), encoding="utf-8")
-                                except OSError:
-                                    pass
             except OSError as exc:
                 LOGGER.debug("File tailer cycle error: %s", exc)
 

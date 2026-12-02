@@ -111,7 +111,10 @@ def build_ssl_context(
     """Create SSLContext from bool/CA-path setting, raising error_cls on invalid paths."""
     try:
         if tls_verify is False:
-            return ssl._create_unverified_context()
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            return ctx
         if isinstance(tls_verify, str):
             return ssl.create_default_context(cafile=tls_verify)
         return ssl.create_default_context()

@@ -1044,3 +1044,31 @@ def test_loki_dynamic_exclude_hosts_and_share_recalculation(monkeypatch: pytest.
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+
+def test_cli_version_flag_and_url_scheme_validation(capsys: pytest.CaptureFixture[str]) -> None:
+    from nxtflow import __version__
+    from nxtflow.clickhouse import ClickHouseClient, ClickHouseError
+    from nxtflow.config import NxtflowConfig, validate_http_url
+    from nxtflow.victorialogs import VictoriaLogsClient, VictoriaLogsError
+
+    for flag in ("-V", "--version"):
+        with pytest.raises(SystemExit) as exc:
+            main([flag])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out.strip()
+        assert out == f"nxtflow {__version__}"
+
+    assert validate_http_url("http://localhost:9428/path") == "http://localhost:9428/path"
+    assert validate_http_url("https://loki.example.com:3100") == "https://loki.example.com:3100"
+    for bad_url in ("file:///etc/passwd", "ftp://example.com/file", "javascript:alert(1)", "http:///missing-host", ""):
+        with pytest.raises(ValueError, match="only http:// and https://"):
+            validate_http_url(bad_url)
+
+    with pytest.raises(LokiError, match="only http:// and https://"):
+        LokiClient(NxtflowConfig(loki_url="file:///etc/passwd")).check_readiness()
+    with pytest.raises(VictoriaLogsError, match="only http:// and https://"):
+        VictoriaLogsClient(NxtflowConfig(victorialogs_url="file:///etc/passwd")).check_readiness()
+    with pytest.raises(ClickHouseError, match="only http:// and https://"):
+        ClickHouseClient(NxtflowConfig(clickhouse_url="file:///etc/passwd")).check_readiness()

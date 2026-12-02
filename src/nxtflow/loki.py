@@ -38,6 +38,7 @@ from nxtflow.config import (
     sanitize_url_for_display,
     validate_dir,
     validate_header_value,
+    validate_http_url,
     validate_range,
 )
 
@@ -88,8 +89,12 @@ class LokiClient:
 
         if not (self.config.use_kubectl and self.config.kube_context):
             try:
-                req = urllib.request.Request(f"{self.config.loki_url}{suffix}", headers=headers)
-                with urllib.request.urlopen(
+                url = validate_http_url(f"{self.config.loki_url}{suffix}", "loki_url")
+            except ValueError as exc:
+                raise LokiError(str(exc)) from exc
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(  # scheme validated via validate_http_url
                     req,
                     timeout=self.config.timeout_seconds,
                     context=self._ssl_ctx,
@@ -116,7 +121,10 @@ class LokiClient:
                     safe_url = sanitize_url_for_display(self.config.loki_url)
                     raise LokiError(f"Loki request failed ({safe_url}): {exc}") from exc
 
-        cluster_url = f"{self.config.cluster_loki_url}{suffix}"
+        try:
+            cluster_url = validate_http_url(f"{self.config.cluster_loki_url}{suffix}", "cluster_loki_url")
+        except ValueError as exc:
+            raise LokiError(str(exc)) from exc
         req_payload = json.dumps({"url": cluster_url, "headers": headers})
         cmd = [
             "kubectl",
@@ -131,14 +139,17 @@ class LokiClient:
             "python3",
             "-c",
             (
-                "import json, sys, urllib.request; "
+                "import json, sys, urllib.parse, urllib.request; "
                 "cfg = json.load(sys.stdin); "
-                "req = urllib.request.Request(cfg['url'], headers=cfg['headers']); "
+                "u = cfg['url']; "
+                "if urllib.parse.urlsplit(u).scheme not in ('http', 'https'): "
+                "raise ValueError('invalid url scheme'); "
+                "req = urllib.request.Request(u, headers=cfg['headers']); "
                 "print(urllib.request.urlopen(req, timeout=30).read().decode())"
             ),
         ]
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # fixed list-form kubectl exec; headers sent via stdin
                 cmd,
                 capture_output=True,
                 text=True,

@@ -2,8 +2,8 @@ apiVersion: v2
 name: nxtflow
 description: AI-ready multi-site NetFlow v5/v9, IPFIX, and sFlow collector, enricher, multi-backend storage (Loki, VictoriaLogs, ClickHouse), Grafana dashboard, and MCP server
 type: application
-version: 0.2.3
-appVersion: "0.2.3"
+version: 0.2.4
+appVersion: "0.2.4"
 home: https://github.com/nertwork/nxtflow
 sources:
   - https://github.com/nertwork/nxtflow

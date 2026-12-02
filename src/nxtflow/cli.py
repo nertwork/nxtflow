@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 import yaml
 
+from nxtflow import __version__
 from nxtflow.backends import BackendError, create_backend_client, safe_int
 from nxtflow.config import load_config, validate_dir, validate_range
 
@@ -61,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Query multi-site NetFlow/IPFIX/sFlow telemetry.",
         parents=[top_common],
     )
+    parser.add_argument("-V", "--version", action="version", version=f"nxtflow {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     sub.add_parser("status", aliases=["health"], parents=[sub_common], help="Collector stream & ingestion health")
@@ -199,7 +201,12 @@ def _render_top_ports(items: list[dict], n: int, range_str: str, site_val: str |
 
 def _render_host(name: str, data: dict | None, range_str: str, as_json: bool) -> None:
     if not data:
-        print(json.dumps({"host": name, "flows": 0}) if as_json else f"No traffic found for '{name}' in last {range_str}")
+        msg = (
+            json.dumps({"host": name, "flows": 0})
+            if as_json
+            else f"No traffic found for '{name}' in last {range_str}"
+        )
+        print(msg)
         return
     if as_json:
         print(json.dumps(data, indent=2))
