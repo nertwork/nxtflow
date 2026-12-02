@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     labels:
       - "ci/cd"
 
@@ -14,6 +18,10 @@ updates:
     ignore:
       - dependency-name: "mcp"
         update-types: ["version-update:semver-major"]
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
 
@@ -21,6 +29,10 @@ updates:
     directory: "/docker"
     schedule:
       interval: "weekly"
+    groups:
+      docker-base-images:
+        patterns:
+          - "*"
     labels:
       - "containers"
 
@@ -28,5 +40,12 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      - dependency-name: "clickhouse/clickhouse-server"
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-compose-images:
+        patterns:
+          - "*"
     labels:
       - "containers"
