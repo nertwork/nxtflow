@@ -92,7 +92,7 @@ flowchart LR
 | **Architecture** | **Single binary** | Multi-component (or SingleBinary TSDB) | Columnar `MergeTree` server |
 | **Cardinality / Series Cap** | **Zero `5,000`-series cap** (native per-IP/port indexing) | `5,000`-series cap (`max_query_series: 5000`) | **Zero series cap** (columnar `MergeTree`) |
 | **Query Language** | LogsQL (`_time:... \| stats ...`) | LogQL (`{job, site, dir}`) | SQL (`MergeTree` `nxtflow.flows`) |
-| **Default Port / Image** | `:9428` (`victoriametrics/victoria-logs:v1.24.0-victorialogs`) | `:3100` (`grafana/loki:3.7.10`) | `:8123` (`clickhouse/clickhouse-server:25.8-alpine`) |
+| **Default Port / Image** | `:9428` (`victoriametrics/victoria-logs:v1.24.0-victorialogs`) | `:3100` (`grafana/loki:3.7.11`) | `:8123` (`clickhouse/clickhouse-server:26.8-alpine`) |
 | **Grafana Datasource** | `victoriametrics-logs-datasource` | Built-in `loki` | `grafana-clickhouse-datasource` |
 | **Docker Compose Start** | `./scripts/up.sh` | `./scripts/up.sh --backend loki` | `./scripts/up.sh --backend clickhouse` |
 | **Helm Values Example** | `examples/values-standalone.yaml` | `examples/values-loki.yaml` | `examples/values-clickhouse.yaml` |

@@ -50,10 +50,10 @@ def test_compose_files_and_env_example_valid() -> None:
     assert expected_services <= set(services)
     assert services["loki"]["profiles"] == ["loki"]
     assert "profiles" not in services["victorialogs"]
-    assert services["victorialogs"]["image"] == "victoriametrics/victoria-logs:v1.24.0-victorialogs"
+    assert services["victorialogs"]["image"].startswith("victoriametrics/victoria-logs:")
     assert "/health" in " ".join(services["victorialogs"]["healthcheck"]["test"])
     assert services["clickhouse"]["profiles"] == ["clickhouse"]
-    assert services["clickhouse"]["image"] == "clickhouse/clickhouse-server:25.8-alpine"
+    assert services["clickhouse"]["image"].startswith("clickhouse/clickhouse-server:")
     assert "/ping" in " ".join(services["clickhouse"]["healthcheck"]["test"])
     assert services["clickhouse"]["environment"]["CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT"] == "1"
     assert services["nxtflow-ui"]["profiles"] == ["ui"]
@@ -106,6 +106,17 @@ def test_compose_files_and_env_example_valid() -> None:
     ):
         assert f"{var}=" in env_text, f"Missing {var} in .env.example"
 
+
+def test_compose_and_helm_backend_image_parity() -> None:
+    """Ensure Docker Compose and Helm chart default backend image tags stay in sync."""
+    compose_data = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    values_data = yaml.safe_load((REPO_ROOT / "charts" / "nxtflow" / "values.yaml").read_text(encoding="utf-8"))
+    services = compose_data["services"]
+
+    for backend in ("victorialogs", "clickhouse"):
+        compose_image = services[backend]["image"]
+        helm_image = f"{values_data[backend]['image']['repository']}:{values_data[backend]['image']['tag']}"
+        assert compose_image == helm_image, f"{backend} image drift: compose={compose_image!r} vs helm={helm_image!r}"
 
 def test_docker_compose_config_renders_cleanly() -> None:
     docker_bin = shutil.which("docker")

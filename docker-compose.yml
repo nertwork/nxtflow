@@ -2,7 +2,7 @@ name: nxtflow
 
 services:
   init-volumes:
-    image: busybox:1.37
+    image: busybox:1.38
     restart: "no"
     command:
       - /bin/sh
@@ -23,7 +23,7 @@ services:
       - nxtflow
 
   loki:
-    image: grafana/loki:3.7.10
+    image: grafana/loki:3.7.11
     profiles: ["loki"]
     restart: unless-stopped
     depends_on:
@@ -63,7 +63,7 @@ services:
       - nxtflow
 
   clickhouse:
-    image: clickhouse/clickhouse-server:25.8-alpine
+    image: clickhouse/clickhouse-server:26.8-alpine
     profiles: ["clickhouse"]
     restart: unless-stopped
     environment:
@@ -187,7 +187,7 @@ services:
       - nxtflow
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     depends_on:
       init-volumes:

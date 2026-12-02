@@ -349,7 +349,7 @@ victorialogs:
 clickhouse:
   image:
     repository: clickhouse/clickhouse-server
-    tag: 25.8-alpine
+    tag: 26.8-alpine
     pullPolicy: IfNotPresent
   database: "nxtflow"
   table: "flows"

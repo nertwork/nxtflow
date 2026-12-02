@@ -61,8 +61,8 @@ docker compose exec nxtflow-mcp nxtflow top-talkers 10 --range 15m
 | Backend | Compose Flag | Port | Image | `5m–24h` / `7d–30d` Latency | RAM Footprint | Architecture & Series Cap |
 |---|---|---|---|---|---|---|
 | **VictoriaLogs** (default) | `--backend victorialogs` | `:9428` | `victoriametrics/victoria-logs:v1.24.0-victorialogs` | **76ms–185ms** / **150ms–1.5s** | **~200–350 MiB** | Single binary, **zero `5,000`-series cap** |
-| **Loki** | `--backend loki` | `:3100` | `grafana/loki:3.7.10` | 300ms–2s+ / 5s–30s+ | 1–2 GiB | Multi-component / TSDB, `5,000`-series cap |
-| **ClickHouse** | `--backend clickhouse` | `:8123` | `clickhouse/clickhouse-server:25.8-alpine` | **10ms–60ms** / **10ms–80ms** (30d+ OLAP) | 1–4 GiB | Columnar `MergeTree` SQL, zero series cap |
+| **Loki** | `--backend loki` | `:3100` | `grafana/loki:3.7.11` | 300ms–2s+ / 5s–30s+ | 1–2 GiB | Multi-component / TSDB, `5,000`-series cap |
+| **ClickHouse** | `--backend clickhouse` | `:8123` | `clickhouse/clickhouse-server:26.8-alpine` | **10ms–60ms** / **10ms–80ms** (30d+ OLAP) | 1–4 GiB | Columnar `MergeTree` SQL, zero series cap |
 
 ---
 
@@ -106,9 +106,9 @@ Out of the box, Grafana provisions the **VictoriaLogs** and **Prometheus** datas
 flowchart LR
   Exporters["Routers & Switches / demo-generator<br/>NetFlow v5/v9 · IPFIX · sFlow<br/>UDP :2055 / :6343"] --> GoFlow2["goflow2 (v2.2.7)<br/>raw.jsonl buffer"]
   GoFlow2 -->|goflow2-buffer volume| Enricher["nxtflow-enricher<br/>Direction · Sampling · rDNS · NetBox<br/>:8081 HTTP/Health · :9090 Metrics"]
-  Enricher -->|loki / victorialogs / clickhouse| Store["Active Storage Backend<br/>Loki 3.7.10 · VictoriaLogs v1.24.0 · ClickHouse 25.8"]
+  Enricher -->|loki / victorialogs / clickhouse| Store["Active Storage Backend<br/>Loki 3.7.11 · VictoriaLogs v1.24.0 · ClickHouse 26.8"]
   Enricher -->|/metrics| Prom["Prometheus v3.16.0<br/>scrapes enricher & goflow2"]
-  Store --> Grafana["Grafana 13.3.1<br/>dataLinks + Host & Flow Deep-Dive"]
+  Store --> Grafana["Grafana 13.3.2<br/>dataLinks + Host & Flow Deep-Dive"]
   Prom --> Grafana
   Store --> UI["nxtflow-ui (--profile ui)<br/>:8082 Interactive Flow Explorer"]
   Store --> MCP["nxtflow-mcp<br/>:8000/mcp streamable-http"]
@@ -116,14 +116,14 @@ flowchart LR
 
 | Service | Container / Image | Purpose |
 |---|---|---|
-| `init-volumes` | `busybox:1.37` | Initializes ownership on `goflow2-buffer`, `loki-data`, `prometheus-data`, `grafana-data` |
+| `init-volumes` | `busybox:1.38` | Initializes ownership on `goflow2-buffer`, `loki-data`, `prometheus-data`, `grafana-data` |
 | `goflow2` | `netsampler/goflow2:v2.2.7` | Listens on UDP `:2055` (NetFlow/IPFIX) and `:6343` (sFlow) and writes JSONL to `goflow2-buffer` |
 | `enricher` | `ghcr.io/nertwork/nxtflow-enricher` | Tails `raw.jsonl`, classifies `up`/`down`/`lan`, correlates pre-NAT WAN downloads, resolves hostnames, pushes gzip batches |
 | `victorialogs` | `victoriametrics/victoria-logs:v1.24.0-victorialogs` | **Default backend**: single-binary high-cardinality log/flow store (`:9428`) |
-| `loki` | `grafana/loki:3.7.10` | Optional `--profile loki` SingleBinary TSDB v13 log store with bounded `{job, site, dir}` streams (`:3100`) |
-| `clickhouse` | `clickhouse/clickhouse-server:25.8-alpine` | Optional `--profile clickhouse` columnar `MergeTree` SQL store (`:8123`, `nxtflow.flows`) |
+| `loki` | `grafana/loki:3.7.11` | Optional `--profile loki` SingleBinary TSDB v13 log store with bounded `{job, site, dir}` streams (`:3100`) |
+| `clickhouse` | `clickhouse/clickhouse-server:26.8-alpine` | Optional `--profile clickhouse` columnar `MergeTree` SQL store (`:8123`, `nxtflow.flows`) |
 | `prometheus` | `quay.io/prometheus/prometheus:v3.16.0` | Scrapes `enricher:9090` (`service="nxtflow-metrics"`) and `goflow2:8080` for collector health panels |
-| `grafana` | `grafana/grafana:13.3.1` | Installs required plugins (`volkovlabs-echarts-panel` + backend plugin), provisions active datasource + dashboard |
+| `grafana` | `grafana/grafana:13.3.2` | Installs required plugins (`volkovlabs-echarts-panel` + backend plugin), provisions active datasource + dashboard |
 | `nxtflow-ui` | `ghcr.io/nertwork/nxtflow-mcp` | Optional `--profile ui` interactive Starlette + ECharts telemetry web UI (`:8082` -> `:8080`, `/healthz`) |
 | `nxtflow-mcp` | `ghcr.io/nertwork/nxtflow-mcp` | Read-only FastMCP server over `streamable-http` (`:8000/mcp`, `/healthz`) and CLI container |
 | `demo-generator` | `ghcr.io/nertwork/nxtflow-enricher` | Optional `--profile demo` service sending synthetic NetFlow v9 traffic every `2s` |
