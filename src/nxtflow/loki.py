@@ -14,7 +14,7 @@ import urllib.request
 from collections.abc import Sequence
 from typing import Any
 
-from nxtflow.backends import (
+from nxtflow._backend_base import (
     BackendError,
     aggregate_host_flows,
     aggregate_sessions,
@@ -26,7 +26,6 @@ from nxtflow.backends import (
     merge_excluded_hosts,
     percentile_95,
     rate_window_and_step,
-    safe_int,
 )
 from nxtflow.config import (
     NxtflowConfig,
@@ -47,7 +46,6 @@ class LokiError(BackendError):
     """Raised when Loki returns an error or cannot be reached."""
 
 
-_safe_int = safe_int
 _percentile_95 = percentile_95
 _rate_window_and_step = rate_window_and_step
 _extract_metric_results = extract_metric_results
