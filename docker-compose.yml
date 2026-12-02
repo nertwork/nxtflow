@@ -2,7 +2,7 @@ name: nxtflow
 
 services:
   init-volumes:
-    image: busybox:1.37
+    image: busybox:1.38
     restart: "no"
     command:
       - /bin/sh
