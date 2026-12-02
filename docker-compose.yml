@@ -187,7 +187,7 @@ services:
       - nxtflow
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     depends_on:
       init-volumes:
