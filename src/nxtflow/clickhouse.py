@@ -11,7 +11,7 @@ import urllib.request
 from collections.abc import Sequence
 from typing import Any
 
-from nxtflow.backends import (
+from nxtflow._backend_base import (
     BackendError,
     aggregate_host_flows,
     build_directory_map,

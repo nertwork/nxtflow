@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 from nxtflow import __version__
 from nxtflow.backends import BackendError, TelemetryBackend, create_backend_client
 from nxtflow.config import NxtflowConfig, clamp_limit, load_config, validate_dir, validate_range
-from nxtflow.loki import LokiClient, LokiError  # noqa: F401 - exported for compatibility
+from nxtflow.loki import LokiClient
 
 
 def create_server(

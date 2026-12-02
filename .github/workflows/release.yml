@@ -19,7 +19,7 @@ jobs:
       packages: write
     steps:
       - name: Checkout Tag
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,18 +39,18 @@ jobs:
           echo "Releasing nxtflow v${VER}"
 
       - name: Setup QEMU & Docker Buildx
-        uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build & Push Multi-Arch Enricher Image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
         with:
           context: .
           file: docker/Dockerfile.enricher
@@ -61,7 +61,7 @@ jobs:
             ghcr.io/nertwork/nxtflow-enricher:latest
 
       - name: Build & Push Multi-Arch MCP Image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
         with:
           context: .
           file: docker/Dockerfile.mcp
@@ -72,7 +72,7 @@ jobs:
             ghcr.io/nertwork/nxtflow-mcp:latest
 
       - name: Setup Helm v4
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5
         with:
           version: "v4.3.1"
 
@@ -92,7 +92,7 @@ jobs:
           helm push "dist/nxtflow-${VER}.tgz" oci://ghcr.io/nertwork/charts
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: "3.12"
 
@@ -105,7 +105,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3
         with:
           files: |
             dist/*

@@ -250,7 +250,7 @@ def parse_goflow2_batch(
         except (json.JSONDecodeError, ValueError) as exc:
             if "\n" not in text and not isinstance(exc, json.JSONDecodeError):
                 raise
-            parsed = None
+            # Fall through to NDJSON decoder below for multi-line streams.
         else:
             if isinstance(parsed, dict):
                 return [parsed], 0
@@ -2162,14 +2162,12 @@ class EnricherPipeline:
                             except (ValueError, TypeError, OverflowError) as exc:
                                 self.metrics.dropped_flows.inc()
                                 LOGGER.warning("Dropped batch during file tailer ingest: %s", exc)
-                            try:
+                            with contextlib.suppress(OSError):
                                 pos_path.parent.mkdir(parents=True, exist_ok=True)
                                 pos_path.write_text(
                                     json.dumps({"inode": inode, "offset": offset}),
                                     encoding="utf-8",
                                 )
-                            except OSError:
-                                pass
 
                     if (
                         self.cfg.file_truncate_bytes > 0

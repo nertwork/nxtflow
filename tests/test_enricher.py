@@ -27,6 +27,9 @@ from nxtflow.enricher.app import (
     normalize_proto,
     parse_goflow2_batch,
 )
+from nxtflow.enricher.app import (
+    main as enricher_main,
+)
 from nxtflow.enricher.default_cidrs import (
     PUBLIC_CIDRS,
     PUBLIC_DOMAIN_SERVICES,
@@ -60,7 +63,7 @@ def test_default_cidrs_strictly_public() -> None:
         addr = ipaddress.ip_address(ip_str)
         assert addr.is_global, f"non-global well-known IP: {ip_str}"
 
-    assert "apple.com" in PUBLIC_DOMAIN_SERVICES
+    assert PUBLIC_DOMAIN_SERVICES.get("apple.com") == "apple"
 
 
 def test_simplify_rdns_longest_suffix_and_fallback() -> None:
@@ -1590,9 +1593,8 @@ def test_tier5_enricher_yaml_sections_and_main_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    import signal
     from unittest.mock import patch
-
-    import nxtflow.enricher.app as enr_app
 
     full_yaml = tmp_path / "full-enricher.yaml"
     full_yaml.write_text(
@@ -1683,26 +1685,26 @@ shipper:
     assert cfg.shipper_file_truncate_bytes == 4096
 
     # Missing explicit config -> exit 2 cleanly
-    assert enr_app.main(["--config", str(tmp_path / "missing.yaml")]) == 2
+    assert enricher_main(["--config", str(tmp_path / "missing.yaml")]) == 2
     assert "Error loading enricher configuration" in capsys.readouterr().err
 
     with (
-        patch.object(enr_app.EnricherPipeline, "start"),
-        patch.object(enr_app.EnricherPipeline, "stop"),
-        patch.object(enr_app.signal, "signal"),
+        patch.object(EnricherPipeline, "start"),
+        patch.object(EnricherPipeline, "stop"),
+        patch.object(signal, "signal"),
     ):
         real_event = threading.Event()
         real_event.set()
-        with patch.object(enr_app.threading, "Event", return_value=real_event):
-            assert enr_app.main(["--config", str(full_yaml), "--stdin", "--input-file", "-"]) == 0
-            assert enr_app.main(["--config", str(full_yaml), "--input-file", str(tmp_path / "goflow.jsonl")]) == 0
+        with patch.object(threading, "Event", return_value=real_event):
+            assert enricher_main(["--config", str(full_yaml), "--stdin", "--input-file", "-"]) == 0
+            assert enricher_main(["--config", str(full_yaml), "--input-file", str(tmp_path / "goflow.jsonl")]) == 0
 
     with (
-        patch.object(enr_app.EnricherPipeline, "start", side_effect=OSError("port in use")),
-        patch.object(enr_app.EnricherPipeline, "stop"),
-        patch.object(enr_app.signal, "signal"),
+        patch.object(EnricherPipeline, "start", side_effect=OSError("port in use")),
+        patch.object(EnricherPipeline, "stop"),
+        patch.object(signal, "signal"),
     ):
-        assert enr_app.main(["--config", str(full_yaml)]) == 2
+        assert enricher_main(["--config", str(full_yaml)]) == 2
         assert "Error starting enricher pipeline" in capsys.readouterr().err
 
 
