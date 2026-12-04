@@ -7,7 +7,7 @@ import json
 import os
 from collections.abc import Sequence
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -18,13 +18,10 @@ from nxtflow.loki import LokiClient
 
 
 def create_server(
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    stateless_http: bool = False,
     config: NxtflowConfig | None = None,
-) -> FastMCP:
-    """Create and configure the nxtflow FastMCP server with host/port bound at init time."""
-    mcp = FastMCP("nxtflow", host=host, port=port, stateless_http=stateless_http)
+) -> MCPServer:
+    """Create and configure the nxtflow MCPServer."""
+    mcp = MCPServer("nxtflow")
     cfg = config or load_config()
 
     def _client() -> TelemetryBackend:
@@ -282,8 +279,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
-    mcp = create_server(host=args.host, port=args.port, stateless_http=args.stateless_http)
-    mcp.run(transport=args.transport)
+    mcp = create_server()
+    
+    if args.transport == "stdio":
+        mcp.run(transport=args.transport)
+    elif args.transport == "streamable-http":
+        mcp.run(transport=args.transport, host=args.host, port=args.port, stateless_http=args.stateless_http)
+    elif args.transport == "sse":
+        mcp.run(transport=args.transport, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

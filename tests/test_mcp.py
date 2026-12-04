@@ -29,7 +29,7 @@ EXPECTED_TOOLS = {
 
 
 def test_mcp_registers_all_10_tools_and_healthz() -> None:
-    mcp = create_server(host="0.0.0.0", port=8000, stateless_http=True, config=NxtflowConfig())
+    mcp = create_server(config=NxtflowConfig())
     tools = asyncio.run(mcp.list_tools())
     names = {t.name for t in tools}
     assert names == EXPECTED_TOOLS
@@ -59,7 +59,7 @@ def test_mcp_all_10_tools_and_input_bounds() -> None:
 
     async def call_tool(name: str, args: dict) -> dict | list:
         res = await mcp.call_tool(name, args)
-        content_blocks = res[0] if isinstance(res, tuple) else res
+        content_blocks = res.content if hasattr(res, "content") else (res[0] if isinstance(res, tuple) else res)
         return json.loads(content_blocks[0].text)
 
     with patch("nxtflow.mcp_server.LokiClient", return_value=mock_client):
@@ -117,7 +117,7 @@ def test_mcp_30d_summary_and_non_dict_error() -> None:
 
     async def call_tool(name: str, args: dict) -> dict | list:
         res = await mcp.call_tool(name, args)
-        content_blocks = res[0] if isinstance(res, tuple) else res
+        content_blocks = res.content if hasattr(res, "content") else (res[0] if isinstance(res, tuple) else res)
         return json.loads(content_blocks[0].text)
 
     with patch("nxtflow.mcp_server.LokiClient", return_value=mock_client):
@@ -154,7 +154,7 @@ def test_tier5_mcp_bad_tls_returns_error_json_and_empty_port_env(tmp_path, monke
         ]
         for tool_name, params in calls:
             res = await mcp.call_tool(tool_name, params)
-            blocks = res[0] if isinstance(res, tuple) else res
+            blocks = res.content if hasattr(res, "content") else (res[0] if isinstance(res, tuple) else res)
             text = blocks[0].text
             payload = json.loads(text)
             assert "error" in payload, f"Expected error JSON for {tool_name}, got {payload}"
@@ -224,7 +224,7 @@ def test_mcp_routes_victorialogs_and_clickhouse_backends() -> None:
 
         async def call_status(server: object = mcp) -> dict:
             res = await server.call_tool("nxtflow_status", {"range_str": "5m"})  # type: ignore[attr-defined]
-            blocks = res[0] if isinstance(res, tuple) else res
+            blocks = res.content if hasattr(res, "content") else (res[0] if isinstance(res, tuple) else res)
             return json.loads(blocks[0].text)
 
         with patch("nxtflow.mcp_server.create_backend_client", return_value=mock_client):
