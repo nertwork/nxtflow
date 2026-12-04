@@ -5,6 +5,11 @@ All notable changes to `nxtflow` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-04
+
+### Documentation
+- **CGNAT / Tailscale Ambiguity**: Added explicit examples to `charts/nxtflow/values.yaml` documenting how to use `extraCidrs` to classify `100.64.0.0/10` as `cgnat` when operating alongside Starlink WAN interfaces, avoiding false-positive Tailscale overlay traffic classification.
+
 ## [0.2.4] - 2026-12-02
 
 ### Added

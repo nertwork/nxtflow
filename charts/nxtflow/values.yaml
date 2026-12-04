@@ -127,6 +127,11 @@ enricher:
     staticHosts: {}
     services: {}
     extraCidrs: []
+    # Example for classifying CGNAT / Tailscale explicitly:
+    # - cidr: 100.64.0.0/10
+    #   name: cgnat  # Use 'cgnat' instead of 'tailscale' if using Starlink WAN
+    # - cidr: 199.165.136.0/24
+    #   name: tailscale
     useDefaultCidrs: true
     rdns:
       enabled: true
