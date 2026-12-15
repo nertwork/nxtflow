@@ -85,7 +85,7 @@ services:
       - nxtflow
 
   prometheus:
-    image: quay.io/prometheus/prometheus:v3.16.0
+    image: quay.io/prometheus/prometheus:v3.17.0
     restart: unless-stopped
     depends_on:
       init-volumes:
@@ -187,7 +187,7 @@ services:
       - nxtflow
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     restart: unless-stopped
     depends_on:
       init-volumes:
