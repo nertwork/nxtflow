@@ -107,7 +107,7 @@ jobs:
         run: pytest -v tests/test_helm.py
 
       - name: Setup Helm chart-testing (ct)
-        uses: helm/chart-testing-action@6ec842c01de15ebb84c8627d2744a0c2f2755c9f  # v2
+        uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510  # v2.9.0
 
       - name: Run Helm chart-testing (ct lint)
         run: ct lint --config ct.yaml --all
@@ -160,7 +160,7 @@ jobs:
           helm dependency build charts/nxtflow
 
       - name: Create Kind Cluster
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
 
       - name: Load Images & Smoke-Test Helm Install in Kind
         run: |
